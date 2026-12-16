@@ -358,9 +358,9 @@ const repOf = s => { const m = /(\d+) × (?:(\d+) min)?(?: ?(\d+)(?: s)?)?/.exec
 const upSpeed = (g, sp, e) => { const R = Plan.refs(prof, acts); return sp === 'bike' ? [500, 650, 850, 1050][R.k] / 3600 / (g / 100) : 10000 / R.t10 * (e >= 7 ? 1.05 : .92) / (1 + g * .045); };
 async function hills(o) {
   if (inClaude() || !lieu) return placeSheet(); if (busy) return; o.sp = o.sp || 'run';
-  if (!(lieu.cl && lieu.cl[o.sp])) {
+  if (!(lieu.cotes && lieu.cotes[o.sp])) {
     busy = true; const prog = progress('Mesure des pentes', 'Environ 20 secondes, une seule fois pour ce lieu.');
-    try { const c = await Lieu.climbs(lieu, o.sp, prog); lieu.cl = { ...lieu.cl, [o.sp]: c }; await db.set('meta', 'lieu', lieu); busy = false; } catch (e) { busy = false; console.error(e); closeSheet(); return toast('Mesure impossible pour l’instant. Réessaie dans quelques minutes.'); }
+    try { const c = await Lieu.climbs(lieu, o.sp, prog); lieu.cotes = { ...lieu.cotes, [o.sp]: c }; await db.set('meta', 'lieu', lieu); busy = false; } catch (e) { busy = false; console.error(e); closeSheet(); return toast('Mesure impossible pour l’instant. Réessaie dans quelques minutes.'); }
   }
   const s = o.s && findS(o.s); hill = { ...o, g: o.g || (s && penteOf(s)) || 5, rec: s ? penteOf(s) : 0, rep: s ? repOf(s) : null, e: s ? s.e : 7 }; hillList();
 }
@@ -372,22 +372,22 @@ function hillFit(c) { // durée d'une montée et nombre de montées pour la séa
 }
 const tsec = t => { t = Math.max(5, Math.round(t / 5) * 5); return t < 60 ? `${t} s` : `${Math.floor(t / 60)} min${t % 60 ? ' ' + pad(t % 60) : ''}`; };
 function hillList() {
-  if (rmap) { rmap.remove(); rmap = null; } const A = lieu.cl[hill.sp], L = A.filter(c => c.k === hill.g), G = Lieu.GRADES, has = k => A.some(c => c.k === k), near = G.filter(x => has(x[0])).sort((a, b) => Math.abs(a[0] - hill.g) - Math.abs(b[0] - hill.g))[0], top = A.reduce((m, c) => Math.max(m, c.g), 0);
+  if (rmap) { rmap.remove(); rmap = null; } const A = lieu.cotes[hill.sp], L = A.filter(c => c.k === hill.g), G = Lieu.GRADES, has = k => A.some(c => c.k === k), near = G.filter(x => has(x[0])).sort((a, b) => Math.abs(a[0] - hill.g) - Math.abs(b[0] - hill.g))[0], top = A.reduce((m, c) => Math.max(m, c.g), 0);
   sheet('Choisir une côte', `${hill.rec ? `<p class="mut">Pente conseillée pour cette séance : environ ${hill.rec} %${hill.rep ? `, ${hill.rep.n} répétitions de ${tsec(hill.rep.t)}` : ''}.</p>` : ''}<div class="q" style="margin-top:12px"><p id="hg">Pente moyenne</p><div class="chips2" role="group" aria-labelledby="hg">${G.map(x => `<button class="chip" data-hg="${x[0]}" aria-pressed="${x[0] === hill.g}" ${has(x[0]) ? '' : 'style="opacity:.55"'}>${x[3]}</button>`).join('')}</div></div><p class="foot" style="margin:10px 4px 14px">${GTXT[hill.g]}</p>
   ${L.length ? `<div class="list">${L.map(c => { const f = hillFit(c); return `<button class="act ${hill.sp}" data-hi="${A.indexOf(c)}"><div class="th pct num">${n1(c.g, 0)} %</div><div><b style="white-space:normal">${esc(c.n)}</b><span>${c.s ? esc(c.s) + ', ' : ''}à ${n1(c.km)} km</span><span>${f.txt}</span></div><div class="r"><b class="num">${c.dz} m</b><span class="num">sur ${c.len} m</span></div></button>`; }).join('')}</div>` : `<div class="card"><p>Aucune côte régulière à cette pente dans ton rayon${lieu.km ? ` de ${lieu.km} km` : ''}.${top ? ` La plus raide trouvée fait ${n1(top, 0)} %.` : ''}</p>${near ? `<div class="btns"><button class="btn sec" data-hg="${near[0]}">Voir les côtes à ${near[3]}</button></div>` : ''}</div>`}
   ${hill.sp === 'run' ? `<p class="foot">Autre solution : un tapis de course réglé à ${hill.g} %.</p>` : ''}<p class="foot">Pente mesurée sur les chemins avec le relief IGN. Durées estimées d’après ton niveau. Vérifie l’accès sur place. © OpenStreetMap, IGN.</p>`);
 }
-function hillOpen(i) { const c = lieu.cl[hill.sp][i], f = hillFit(c); routeSheet(Lieu.repeats(c, f.n, f.max), { sp: hill.sp, s: hill.s }); }
+function hillOpen(i) { const c = lieu.cotes[hill.sp][i], f = hillFit(c); routeSheet(Lieu.repeats(c, f.n, f.max), { sp: hill.sp, s: hill.s }); }
 
 /* ---------- lieu et parcours ---------- */
 let rmap = null, found = null, rcur = null, gw = null;
 const n0 = x => n1(x, 0);
 // Une côte par pente, la plus intéressante de chaque catégorie
-const bestHills = () => Lieu.GRADES.map(x => lieu.cl.run.find(c => c.k === x[0])).filter(Boolean);
+const bestHills = () => Lieu.GRADES.map(x => lieu.cotes.run.find(c => c.k === x[0])).filter(Boolean);
 const placeCard = () => {
   if (!lieu) return `<h2>Mon lieu d’entraînement</h2><div class="card"><p class="mut">Indique où tu t’entraînes : Allure cherche des parcours à suivre, repère les côtes autour de toi et adapte le plan à ton relief.</p><div class="btns"><button class="btn" data-a="place">Indiquer mon lieu</button></div></div>`;
   const K = Lieu.known(lieu);
-  return `<h2>Autour de ${esc(lieu.n)}</h2><div class="rows"><div><span>${cap(Lieu.flat(lieu.dpk))}</span><b class="num">${n0(lieu.dpk)} m par km</b></div>${lieu.cl && lieu.cl.run && lieu.cl.run.length ? bestHills().map(c => `<button data-hb="${lieu.cl.run.indexOf(c)}"><span>${esc(c.n)}<br><span class="mut sm">${c.s ? esc(c.s) + ', ' : ''}à ${n1(c.km)} km, ${c.dz} m sur ${c.len} m</span></span><b class="num">${n1(c.g, 0)} %</b></button>`).join('') : lieu.spots.slice(0, 4).map((s, i) => `<button data-sp="${i}"><span>${esc(s.n)}<br><span class="mut sm">${s.s ? esc(s.s) + ', ' : ''}à ${n1(s.km)} km</span></span><b class="num">${s.dz} m<br><span class="mut sm">sur ${s.len} m</span></b></button>`).join('')}</div><p class="foot">${lieu.cl && lieu.cl.run && lieu.cl.run.length ? 'La meilleure côte pour chaque pente' : 'Les plus belles côtes repérées'} dans ton rayon${lieu.km ? ` de ${lieu.km} km` : ''}, à vol d’oiseau.</p>${K.length ? `<div class="rows" style="margin-top:12px">${K.map(k => `<a href="${k.u}" target="_blank" rel="noopener"><span>${k.n}<br><span class="mut sm">${k.t}</span></span><b class="num">${k.km} km</b></a>`).join('')}</div>` : ''}<div class="btns"><button class="btn" data-a="hfree">Choisir une côte selon sa pente</button></div><div class="btns two"><button class="btn sec" data-a="rfree">Chercher un parcours</button><button class="btn sec" data-a="place">Changer de lieu</button></div>`;
+  return `<h2>Autour de ${esc(lieu.n)}</h2><div class="rows"><div><span>${cap(Lieu.flat(lieu.dpk))}</span><b class="num">${n0(lieu.dpk)} m par km</b></div>${lieu.cotes && lieu.cotes.run && lieu.cotes.run.length ? bestHills().map(c => `<button data-hb="${lieu.cotes.run.indexOf(c)}"><span>${esc(c.n)}<br><span class="mut sm">${c.s ? esc(c.s) + ', ' : ''}à ${n1(c.km)} km, ${c.dz} m sur ${c.len} m</span></span><b class="num">${n1(c.g, 0)} %</b></button>`).join('') : lieu.spots.slice(0, 4).map((s, i) => `<button data-sp="${i}"><span>${esc(s.n)}<br><span class="mut sm">${s.s ? esc(s.s) + ', ' : ''}à ${n1(s.km)} km</span></span><b class="num">${s.dz} m<br><span class="mut sm">sur ${s.len} m</span></b></button>`).join('')}</div><p class="foot">${lieu.cotes && lieu.cotes.run && lieu.cotes.run.length ? 'La meilleure côte pour chaque pente' : 'Les plus belles côtes repérées'} dans ton rayon${lieu.km ? ` de ${lieu.km} km` : ''}, à vol d’oiseau.</p>${K.length ? `<div class="rows" style="margin-top:12px">${K.map(k => `<a href="${k.u}" target="_blank" rel="noopener"><span>${k.n}<br><span class="mut sm">${k.t}</span></span><b class="num">${k.km} km</b></a>`).join('')}</div>` : ''}<div class="btns"><button class="btn" data-a="hfree">Choisir une côte selon sa pente</button></div><div class="btns two"><button class="btn sec" data-a="rfree">Chercher un parcours</button><button class="btn sec" data-a="place">Changer de lieu</button></div>`;
 };
 function placeSheet() {
   if (inClaude()) return sheet('Mon lieu d’entraînement', '<p>La recherche d’adresse, de côtes et de parcours utilise les cartes de l’IGN et d’OpenStreetMap. Claude bloque ces services à l’intérieur de ses pages.</p><p style="margin-top:10px">Elle fonctionne dans la version hébergée sur ton GitHub.</p><div class="btns"><button class="btn" data-a="close">OK</button></div>');
@@ -621,7 +621,7 @@ document.addEventListener('click', async e => {
   if (e.target.id === 'sheet' && !locked) return closeSheet();
   const b = e.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset;
   if (d.a) return A[d.a] && A[d.a](d);
-  if (d.hg) { hill.g = +d.hg; return hillList(); } if (d.hi) return hillOpen(+d.hi); if (d.hb) { hill = { sp: 'run', g: lieu.cl.run[+d.hb].k, rec: 0, rep: null, e: 7 }; return hillOpen(+d.hb); }
+  if (d.hg) { hill.g = +d.hg; return hillList(); } if (d.hi) return hillOpen(+d.hi); if (d.hb) { hill = { sp: 'run', g: lieu.cotes.run[+d.hb].k, rec: 0, rep: null, e: 7 }; return hillOpen(+d.hb); }
   if (d.ri) return routeSheet(found.L[+d.ri], found.o);
   if (d.sp) { const s = lieu.spots[+d.sp]; return findRoutes({ sp: 'run', km: 10, up: Math.round(Math.max(150, s.dz * 4) / 10) * 10 }); }
   if (d.t) return go(d.t); if (d.o) { if (!$('#sheet').hidden) closeSheet(); return open(d.o); }

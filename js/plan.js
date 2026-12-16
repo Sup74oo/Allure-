@@ -74,7 +74,7 @@
       const miss = out.rest ? 0 : r5(Math.min((tgt - home) * .5, [60, 100, 150, 200][R.k])); return { up: home, st: [['Dénivelé', `Reste près de chez toi : environ ${home} m de montée.`], ...(miss >= 40 && sp === 'run' ? [['Pour compenser', `Ajoute environ ${miss} m, en fin de séance et sans forcer : ${root.Lieu ? root.Lieu.equiv(miss, climb) : `${miss} m de côtes`}.`]] : [])] };
     };
     // Pente conseillée selon l'effort : courte et raide pour la puissance, longue et modérée pour l'endurance de force
-    const where = g => { const L = Z && Z.cl && Z.cl.run || [], c = L.filter(x => x.k === g && x.km <= Math.max(8, Z.km)).sort((a, b) => a.km - b.km)[0]; return [...(c ? [['Où', `Côte à ${fr1(c.g)} % près de ${c.n}, à ${fr1(c.km)} km : ${c.dz} m de montée sur ${c.len} m. Touche « Choisir une côte » pour en comparer d’autres.`]] : where0)]; };
+    const where = g => { const L = Z && Z.cotes && Z.cotes.run || [], c = L.filter(x => x.k === g && x.km <= Math.max(8, Z.km)).sort((a, b) => a.km - b.km)[0]; return [...(c ? [['Où', `Côte à ${fr1(c.g)} % près de ${c.n}, à ${fr1(c.km)} km : ${c.dz} m de montée sur ${c.len} m. Touche « Choisir une côte » pour en comparer d’autres.`]] : where0)]; };
     const where0 = climb ? [['Où', `Côte près de ${climb.n}${climb.s ? `, ${climb.s}` : ''}, à ${String(climb.km).replace('.', ',')} km : ${climb.dz} m de montée sur ${climb.len} m. Si elle est trop courte, enchaîne deux montées par répétition.`]] : Z && Z.spots[0] ? [['Où', `Pas de vraie côte près de chez toi : utilise un pont, un escalier ou un tapis à 8 %, ou va vers ${Z.spots[0].n} (${Math.round(Z.spots[0].km)} km).`]] : [];
     const easy = `Allure ${pace(1.38)} à ${pace(1.24)}, ${z(.65, .76)}. Tu dois pouvoir parler.`;
     return {

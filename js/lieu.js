@@ -115,7 +115,7 @@
     for (let i = 0; i < 2; i++) { tick('Essai de boucles près de chez toi', .78 + .06 * i); try { const m = await measure(await loop(h, bear[i], 10000, 'run', .9)); dpk = Math.max(dpk || 0, m.asc / (m.dist / 1000)); } catch (e) { /* on garde l'autre essai */ } }
     if (dpk == null) { const L = G.filter(g => g.k < 3000).map(g => g.r); dpk = L.length ? L.reduce((s, x) => s + x, 0) / L.length / (st / 1000) * .55 : 10; }
     const q = h.n ? null : await reverse(h), res = { la: h.la, lo: h.lo, n: h.n || (q ? `${q.street ? q.street + ', ' : ''}${q.city}` : 'Ma position'), km, dpk: Math.round(dpk * 10) / 10, dir: bear.map(b => Math.round(b / rad)), spots: O, t: Date.now() };
-    try { res.cl = { run: await climbs(res, 'run', (t, p) => tick(t, .9 + .1 * p)) }; } catch (e) { /* mesuré plus tard, à la demande */ }
+    try { res.cotes = { run: await climbs(res, 'run', (t, p) => tick(t, .9 + .1 * p)) }; } catch (e) { /* mesuré plus tard, à la demande */ }
     return res;
   }
   // directions classées selon le relief traversé
@@ -132,16 +132,18 @@
     const z = await heights(S); if (z.some(v => v == null)) return [];
     return S.map((p, i) => ({ ...p, e: (z[Math.max(0, i - 1)] + z[i] + z[Math.min(z.length - 1, i + 1)]) / 3 }));
   }
+  // Proximité avec la pente demandée : 1 si la moyenne tombe juste, 0,2 en bord de plage
+  const near = (g, k, lo, hi) => k >= 12 && g >= k ? 1 : 1 - .8 * Math.min(1, Math.abs(g - k) / (g < k ? k - lo : hi - k));
   // Meilleure montée régulière d'une trace pour une plage de pente donnée
-  function steady(S, lo, hi) {
+  function steady(S, lo, hi, k) {
     let best = null;
     for (let i = 0; i < S.length - 3; i++) {
       let top = S[i].e;
       for (let j = i + 1; j < S.length; j++) {
         const L = S[j].d - S[i].d; if (L > 2000 || top - S[j].e > 2) break; top = Math.max(top, S[j].e); if (L < 80) continue;
-        const dz = S[j].e - S[i].e, g = dz / L * 100; if (g < lo || g >= hi || dz < 6 || best && dz <= best.dz) continue;
+        const dz = S[j].e - S[i].e, g = dz / L * 100; if (g < lo || g >= hi || dz < 6) continue; const w = dz * near(g, k, lo, hi); if (best && w <= best.w) continue;
         let ok = 0, n = 0, mx = 0; for (let a = i, b = i; b <= j; b++) { while (S[b].d - S[a].d > 62) a++; if (S[b].d - S[a].d < 38) continue; const q = (S[b].e - S[a].e) / (S[b].d - S[a].d) * 100; n++; if (q >= lo - 2.5 && q <= hi + 3) ok++; mx = Math.max(mx, q); }
-        if (n && ok / n >= .7) best = { dz, g, len: L, max: Math.max(mx, g), P: S.slice(i, j + 1) };
+        if (n && ok / n >= .7) best = { w, dz, g, len: L, max: Math.max(mx, g), P: S.slice(i, j + 1) };
       }
     }
     return best;
@@ -152,12 +154,12 @@
       tick('Mesure des pentes sur les chemins', i / z.spots.length); const s = z.spots[i], W = [s.a, s.b, ...(s.c ? [s.c, s.e] : []), ...(s.m || []).flat(), s.a].map(P);
       try {
         const S = await sampled(await route(W, sp, 1)), B = S.slice().reverse().map(p => ({ ...p, d: S.at(-1).d - p.d }));
-        for (const [k, lo, hi] of GRADES) for (const c of [steady(S, lo, hi), steady(B, lo, hi)]) if (c && !c.P.some(banned)) out.push({ k, n: s.n, s: s.s, km: Math.round(hav(h, c.P[0]) / 100) / 10, dz: Math.round(c.dz), len: Math.round(c.len / 10) * 10, g: Math.round(c.g * 10) / 10, max: Math.round(c.max), p: c.P.map(p => [f5(p.la), f5(p.lo), Math.round(p.e * 10) / 10]) });
+        for (const [k, lo, hi] of GRADES) for (const c of [steady(S, lo, hi, k), steady(B, lo, hi, k)]) if (c && !c.P.some(banned)) out.push({ k, n: s.n, s: s.s, km: Math.round(hav(h, c.P[0]) / 100) / 10, dz: Math.round(c.dz), len: Math.round(c.len / 10) * 10, g: Math.round(c.g * 10) / 10, max: Math.round(c.max), p: c.P.map(p => [f5(p.la), f5(p.lo), Math.round(p.e * 10) / 10]) });
       } catch (e) { fails++; }
     }
     if (z.spots.length && fails === z.spots.length) throw new Error('itinéraires indisponibles');
     const R = [], far = Math.max(8, z.km), v = c => c.dz * (1 - .4 * Math.min(1, c.km / far));
-    for (const [k] of GRADES) R.push(...out.filter(c => c.k === k).sort((a, b) => v(b) - v(a)).filter((c, i, A) => A.findIndex(q => hav(P(q.p[0]), P(c.p[0])) < 200 || hav(P(q.p.at(-1)), P(c.p.at(-1))) < 120) === i).slice(0, 5));
+    for (const [k, lo, hi] of GRADES) R.push(...out.filter(c => c.k === k).sort((a, b) => v(b) * near(b.g, k, lo, hi) - v(a) * near(a.g, k, lo, hi)).filter((c, i, A) => A.findIndex(q => hav(P(q.p[0]), P(c.p[0])) < 200 || hav(P(q.p.at(-1)), P(c.p.at(-1))) < 120) === i).slice(0, 5));
     return R;
   }
   // Transforme une côte en parcours de montées répétées ; max : longueur utile par montée
