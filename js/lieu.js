@@ -20,7 +20,8 @@
     return (r.features || []).filter(f => f.geometry).map(f => ({ n: f.properties.label, c: f.properties.type === 'municipality' ? `${f.properties.postcode}, ${(f.properties.context || '').split(', ')[1] || ''}` : f.properties.context || '', la: f.geometry.coordinates[1], lo: f.geometry.coordinates[0] }));
   }
   async function reverse(p) {
-    try { const f = (await get(`${GP}geocodage/reverse?lon=${f5(p.lo)}&lat=${f5(p.la)}&index=address&limit=1`, 250)).features[0].properties; return { city: f.city, street: f.street || f.name }; } catch (e) { return null; }
+    try { const f = (await get(`${GP}geocodage/reverse?lon=${f5(p.lo)}&lat=${f5(p.la)}&index=address&limit=1`, 250)).features[0].properties; return { city: f.city, street: f.street || f.name }; } catch (e) { /* aucune adresse à proximité : on prend la commune */ }
+    try { const c = await get(`https://geo.api.gouv.fr/communes?lat=${f5(p.la)}&lon=${f5(p.lo)}&fields=nom&format=json`, 200); return c[0] ? { city: c[0].nom, street: '' } : null; } catch (e) { return null; }
   }
   async function heights(P, tick) {
     const jobs = []; let done = 0;
