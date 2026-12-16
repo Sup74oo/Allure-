@@ -32,18 +32,24 @@
     return (await Promise.all(jobs)).flat();
   }
 
+  /* ---------- sites où la course est interdite : jamais proposés ni traversés ---------- */
+  // Abbaretz, site du Bois Vert : promenade seule sur le sentier balisé (arsenic, terrains instables). Préfecture 2019, rappel DREAL mai 2026.
+  const BANNED = [{ la: 47.5625, lo: -1.5442, r: 520 }];
+  const banned = p => BANNED.some(b => hav(b, p) < b.r);
+  const around = W => BANNED.filter(b => W.some(p => hav(b, p) < 60000)).map(b => [...Array(13)].map((_, i) => { const q = off(b, i % 12 * Math.PI / 6, b.r); return [f5(q.lo), f5(q.la)]; }));
+
   /* ---------- itinéraires ---------- */
   function poly6(s) { const o = []; let i = 0, la = 0, lo = 0; const n = () => { let r = 0, k = 0, b; do { b = s.charCodeAt(i++) - 63; r |= (b & 31) << k; k += 5; } while (b >= 32); return r & 1 ? ~(r >> 1) : r >> 1; }; while (i < s.length) { la += n(); lo += n(); o.push({ la: la / 1e6, lo: lo / 1e6 }); } return o; }
   let down = false;
   async function route(W, sp, hills) {
     if (!down || sp === 'bike') try {
       const opt = sp === 'bike' ? { bicycle: { bicycle_type: 'Road', use_hills: hills, use_roads: .35, avoid_bad_surfaces: .6 } } : { pedestrian: { use_hills: hills, walkway_factor: .85, alley_factor: 3, use_tracks: .8, max_hiking_difficulty: 3 } };
-      const q = { locations: W.map((p, i) => ({ lat: f5(p.la), lon: f5(p.lo), type: i && i < W.length - 1 ? 'through' : 'break' })), costing: sp === 'bike' ? 'bicycle' : 'pedestrian', costing_options: opt, directions_type: 'none', units: 'kilometers' };
+      const q = { locations: W.map((p, i) => ({ lat: f5(p.la), lon: f5(p.lo), type: i && i < W.length - 1 ? 'through' : 'break' })), costing: sp === 'bike' ? 'bicycle' : 'pedestrian', costing_options: opt, directions_type: 'none', units: 'kilometers' }, ex = around(W); if (ex.length) q.exclude_polygons = ex;
       const r = await get('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(q)), 1150);
-      const p = r.trip.legs.flatMap(l => poly6(l.shape)); if (p.length > 3) return p;
-    } catch (e) { if (sp === 'bike') throw e; if (!e.stop) down = true; }
+      const p = r.trip.legs.flatMap(l => poly6(l.shape)); if (p.length > 3) { if (p.some(banned)) throw Object.assign(new Error('zone interdite'), { stop: 1, ban: 1 }); return p; }
+    } catch (e) { if (sp === 'bike' || e.ban) throw e; if (!e.stop) down = true; }
     const x = p => `${f5(p.lo)},${f5(p.la)}`, r = await get(`${GP}navigation/itineraire?resource=bdtopo-osrm&profile=pedestrian&optimization=shortest&start=${x(W[0])}&end=${x(W.at(-1))}&intermediates=${W.slice(1, -1).map(x).join('|')}&geometryFormat=geojson&getSteps=false&distanceUnit=meter`, 230);
-    return r.geometry.coordinates.map(c => ({ la: c[1], lo: c[0] }));
+    const g = r.geometry.coordinates.map(c => ({ la: c[1], lo: c[0] })); if (g.some(banned)) throw new Error('zone interdite'); return g;
   }
   // Retire les petits allers-retours autour des points de passage
   function trim(P) {
@@ -83,14 +89,21 @@
     const z = await heights(G, p => tick('Lecture du relief IGN', p * .45)); G.forEach((g, i) => { g.z = z[i]; });
     for (const g of G) { let m = 0; if (g.z != null) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const q = g.y + dy >= 0 && g.y + dy < N && g.x + dx >= 0 && g.x + dx < N ? G[(g.y + dy) * N + g.x + dx] : null; if (q && q.z != null) m = Math.max(m, Math.abs(q.z - g.z)); } g.r = m; g.k = hav(h, g); }
     const val = (dz, k) => dz * (1 - .35 * Math.min(1, k / r)), C = [], sep = Math.max(1500, r / 6);
-    for (const g of G.filter(g => g.k <= r && g.r > 12).sort((a, b) => val(b.r, b.k) - val(a.r, a.k))) { if (C.length >= 6) break; if (C.every(c => hav(c, g) > sep)) C.push(g); }
-    const near = G.filter(g => g.k <= 3500 && g.r > 8).sort((a, b) => b.r - a.r)[0]; if (near && C.every(c => hav(c, near) > 1200)) C.push(near); // la meilleure pente à portée de chez toi
+    for (const g of G.filter(g => g.k <= r && g.r > 12 && !banned(g)).sort((a, b) => val(b.r, b.k) - val(a.r, a.k))) { if (C.length >= 6) break; if (C.every(c => hav(c, g) > sep)) C.push(g); }
+    const near = G.filter(g => g.k <= 3500 && g.r > 8 && !banned(g)).sort((a, b) => b.r - a.r)[0]; if (near && C.every(c => hav(c, near) > 1200)) C.push(near); // la meilleure pente à portée de chez toi
+    // Maille fine à moins de 7 km : une butte isolée passe entre les points de la grande grille (1 km d'écart pour un rayon de 20 km)
+    if (st > 400) {
+      const M = 41, u = 350, D = []; for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) D.push({ la: h.la + (y - 20) * u / 111195, lo: h.lo + (x - 20) * u / (111195 * Math.cos(h.la * rad)) });
+      const dz = await heights(D, p => tick('Recherche des buttes proches', .45 + .1 * p)); D.forEach((g, i) => { g.z = dz[i]; });
+      D.forEach((g, i) => { let m = 0; const x = i % M, y = (i - x) / M; if (g.z != null) for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const q = x + a >= 0 && x + a < M && D[(y + b) * M + x + a]; if (q && q.z != null) m = Math.max(m, g.z - q.z); } g.r = m; g.k = hav(h, g); });
+      let n = 0; for (const g of D.filter(g => g.r > 14 && !banned(g)).sort((a, b) => b.r - a.r)) { if (n >= 4) break; if (C.every(c => hav(c, g) > 1200)) { C.push({ ...g, fine: 1 }); n++; } }
+    }
     const spots = [];
     for (let i = 0; i < C.length; i++) {
-      tick('Recherche des meilleures côtes', .45 + .3 * i / C.length);
-      const n = 13, s = 260, F = []; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) F.push({ la: C[i].la + (y - 6) * s / 111195, lo: C[i].lo + (x - 6) * s / (111195 * Math.cos(C[i].la * rad)) });
+      tick('Recherche des meilleures côtes', .55 + .22 * i / C.length);
+      const n = 13, s = C[i].fine ? 110 : 260, F = []; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) F.push({ la: C[i].la + (y - 6) * s / 111195, lo: C[i].lo + (x - 6) * s / (111195 * Math.cos(C[i].la * rad)) });
       const Z = await heights(F); F.forEach((p, j) => { p.z = Z[j]; }); const Q = [];
-      for (const a of F) for (const b of F) { if (a.z == null || b.z == null || b.z - a.z < 12) continue; const d = hav(a, b); if (d < 250 || d > 1100) continue; const g = (b.z - a.z) / d; if (g > .03) Q.push({ a, b, d, dz: b.z - a.z, v: (b.z - a.z) * Math.min(1, g / .09) }); }
+      for (const a of F) for (const b of F) { if (a.z == null || b.z == null || b.z - a.z < 12 || banned(a) || banned(b)) continue; const d = hav(a, b); if (d < (C[i].fine ? 120 : 250) || d > 1100) continue; const g = (b.z - a.z) / d; if (g > .03) Q.push({ a, b, d, dz: b.z - a.z, v: (b.z - a.z) * Math.min(1, g / .09) }); }
       Q.sort((a, b) => b.v - a.v); const A = Q[0]; if (!A) continue; const B = Q.find(q => hav(q.a, A.a) > 450 && hav(q.b, A.b) > 350 && q.v > A.v * .5);
       const xy = p => [f5(p.la), f5(p.lo)]; spots.push({ a: xy(A.a), b: xy(A.b), c: B ? xy(B.a) : null, e: B ? xy(B.b) : null, dz: Math.round(A.dz), len: Math.round(A.d / 10) * 10, km: Math.round(hav(h, A.a) / 100) / 10 });
     }
@@ -133,11 +146,12 @@
 
   // Sites connus des traileurs, affichés s'ils sont dans ton rayon (position : commune)
   const KNOWN = [
+    { la: 47.5615, lo: -1.5436, n: 'Terril d’Abbaretz, en marchant', t: '121 m d’altitude et 209 marches jusqu’au sommet. Promenade seulement, sur le sentier balisé : course et VTT y sont interdits (arsenic dans les sols, terrains instables). L’app ne le propose donc pas pour tes séances.', u: 'https://www.loire-atlantique.gouv.fr/Publications/Communiques-de-Presse/L-Etat-prend-des-mesures-de-securite-pour-restreindre-l-acces-au-site-du-Bois-vert-a-Abbaretz' },
     { la: 48.696, lo: 2.164, n: 'Station de trail de Bures-sur-Yvette', t: 'Parcours balisés depuis le stade Louis Chabrat, dont un de 32 km avec plus de 550 m de dénivelé. Marches en bois pour les répétitions.', u: 'https://www.onpiste.com/en/explorer/routes/meridon-chevreuse-1636' },
     { la: 48.366, lo: 2.505, n: 'Circuit des 25 bosses, Trois Pignons', t: 'Environ 16 km et 800 m de dénivelé dans les rochers de Fontainebleau. Très technique : compte bien plus de temps que d’habitude.', u: 'https://www.ffrandonnee.fr/s-informer/actualites/seine-et-marne-un-parcours-sportif-les-trois-pignons-a-fontainebleau' },
     { la: 47.608, lo: -1.745, n: 'Circuit de la Fée Carabosse, vallée du Don', t: 'Départ à la chapelle des Lieux Saints. 17 km et environ 290 m de dénivelé.', u: 'https://www.visugpx.com/topos/ABMsIcIOUF' },
     { la: 47.645, lo: -1.820, n: 'Guémené-Penfao, la vallée du Don', t: 'Grande boucle de 26 km et environ 580 m de dénivelé, sur les crêtes rocheuses.', u: 'https://www.visugpx.com/topos/H4fOom6CpN' },
     { la: 47.316, lo: -1.406, n: 'Sentier des Coteaux et des Coulées, Mauves-sur-Loire', t: '11 km et environ 250 m de dénivelé entre la Loire et les vallons, à faire deux fois pour une sortie longue.', u: 'https://admin-rando.loire-atlantique.fr/api/fr/treks/10250/sentier-des-coteaux-et-des-coulees.pdf' }];
   const known = z => KNOWN.map(k => ({ ...k, km: Math.round(hav(z, k) / 1000) })).filter(k => k.km <= Math.max(z.km, 10) * 1.3).sort((a, b) => a.km - b.km);
-  root.Lieu = { address, reverse, analyse, search, full, equiv, flat, known, trim, poly6, measure };
+  root.Lieu = { address, reverse, analyse, search, full, equiv, flat, known, trim, poly6, measure, banned };
 })(typeof self !== 'undefined' ? self : globalThis);
