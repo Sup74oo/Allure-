@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Allure</title>
+<meta name="claude:search" content="Allure, application de suivi sportif en français pour la course à pied, le vélo et la natation. On y importe ses activités Garmin ou Apple Watch (FIT, GPX, TCX, export Santé), on voit le parcours sur une carte, on exporte en GPX on obtient un temps de repos et des conseils de récupération, et un plan d’entraînement pour préparer une course. Interface claire de style iPhone.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Allure"><meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme:dark)">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/icon-180.png"><link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="lib/leaflet.css"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"><main id="view" tabindex="-1"><div class="boot"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 32c6 0 7-16 14-16s7 16 13 16c5 0 6-7 9-11" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg><p id="bootmsg">Ouverture de tes activités…</p></div></main></div>
+<nav id="tabs" hidden aria-label="Navigation"></nav>
+<div id="sheet" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="file" multiple hidden>
+<script src="lib/leaflet.js"></script>
+<script src="js/parse.js"></script><script src="js/coach.js"></script><script src="js/lieu.js"></script><script src="js/plan.js"></script><script src="js/store.js"></script><script src="js/app.js"></script>
+</body>
+</html>

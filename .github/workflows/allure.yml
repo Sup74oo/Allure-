@@ -1,0 +1,47 @@
+name: Allure
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 */2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: allure
+  cancel-in-progress: false
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Récupérer les séances Garmin
+        id: garmin
+        continue-on-error: true
+        env:
+          GARMIN_API_KEY: ${{ secrets.GARMIN_API_KEY }}
+          ALLURE_CLE: ${{ secrets.ALLURE_CLE }}
+        run: node scripts/sync-garmin.mjs
+      - name: Enregistrer les données chiffrées
+        run: |
+          [ -d data ] || exit 0
+          git config user.name allure && git config user.email allure@users.noreply.github.com
+          git add data && git diff --cached --quiet && exit 0
+          git commit -qm "Synchronisation" && git pull -q --rebase && git push -q
+      - name: Préparer le site
+        run: |
+          mkdir _site && cp -r index.html style.css manifest.webmanifest sw.js js lib icons _site/
+          if [ -d data ]; then cp -r data _site/; fi
+      - uses: actions/upload-pages-artifact@v3
+      - id: pages
+        uses: actions/deploy-pages@v4
+      - name: Signaler un échec Garmin
+        if: steps.garmin.outcome == 'failure'
+        run: echo "La synchronisation Garmin a échoué, voir l’étape « Récupérer les séances Garmin »." && exit 1
