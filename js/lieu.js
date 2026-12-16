@@ -105,19 +105,71 @@
       const Z = await heights(F); F.forEach((p, j) => { p.z = Z[j]; }); const Q = [];
       for (const a of F) for (const b of F) { if (a.z == null || b.z == null || b.z - a.z < 12 || banned(a) || banned(b)) continue; const d = hav(a, b); if (d < (C[i].fine ? 120 : 250) || d > 1100) continue; const g = (b.z - a.z) / d; if (g > .03) Q.push({ a, b, d, dz: b.z - a.z, v: (b.z - a.z) * Math.min(1, g / .09) }); }
       Q.sort((a, b) => b.v - a.v); const A = Q[0]; if (!A) continue; const B = Q.find(q => hav(q.a, A.a) > 450 && hav(q.b, A.b) > 350 && q.v > A.v * .5);
-      const xy = p => [f5(p.la), f5(p.lo)]; spots.push({ a: xy(A.a), b: xy(A.b), c: B ? xy(B.a) : null, e: B ? xy(B.b) : null, dz: Math.round(A.dz), len: Math.round(A.d / 10) * 10, km: Math.round(hav(h, A.a) / 100) / 10 });
+      const xy = p => [f5(p.la), f5(p.lo)], X = []; // montées voisines plus raides ou plus douces, pour couvrir plusieurs pentes
+      for (const t of [.12, .08, .05]) { const q = Q.filter(q => q.dz >= 12 && [A, B, ...X].every(o => !o || hav(q.a, o.a) > 250 || hav(q.b, o.b) > 250)).sort((x, y) => Math.abs(x.dz / x.d - t) - Math.abs(y.dz / y.d - t) || y.dz - x.dz)[0]; if (q) X.push(q); }
+      spots.push({ m: X.map(q => [xy(q.a), xy(q.b)]), a: xy(A.a), b: xy(A.b), c: B ? xy(B.a) : null, e: B ? xy(B.b) : null, dz: Math.round(A.dz), len: Math.round(A.d / 10) * 10, km: Math.round(hav(h, A.a) / 100) / 10 });
     }
     const O = spots.filter((s, i) => spots.findIndex(t => hav({ la: t.a[0], lo: t.a[1] }, { la: s.a[0], lo: s.a[1] }) < 900) === i).sort((a, b) => val(b.dz, b.km * 1000) - val(a.dz, a.km * 1000)).slice(0, 6);
     for (const s of O) { const q = await reverse({ la: s.b[0], lo: s.b[1] }); s.n = q && q.city ? q.city : 'Secteur vallonné'; s.s = q && q.street || ''; }
     let dpk = null; const bear = dirs(h, G, 1600);
-    for (let i = 0; i < 2; i++) { tick('Essai de boucles près de chez toi', .8 + .1 * i); try { const m = await measure(await loop(h, bear[i], 10000, 'run', .9)); dpk = Math.max(dpk || 0, m.asc / (m.dist / 1000)); } catch (e) { /* on garde l'autre essai */ } }
+    for (let i = 0; i < 2; i++) { tick('Essai de boucles près de chez toi', .78 + .06 * i); try { const m = await measure(await loop(h, bear[i], 10000, 'run', .9)); dpk = Math.max(dpk || 0, m.asc / (m.dist / 1000)); } catch (e) { /* on garde l'autre essai */ } }
     if (dpk == null) { const L = G.filter(g => g.k < 3000).map(g => g.r); dpk = L.length ? L.reduce((s, x) => s + x, 0) / L.length / (st / 1000) * .55 : 10; }
-    const q = h.n ? null : await reverse(h); return { la: h.la, lo: h.lo, n: h.n || (q ? `${q.street ? q.street + ', ' : ''}${q.city}` : 'Ma position'), km, dpk: Math.round(dpk * 10) / 10, dir: bear.map(b => Math.round(b / rad)), spots: O, t: Date.now() };
+    const q = h.n ? null : await reverse(h), res = { la: h.la, lo: h.lo, n: h.n || (q ? `${q.street ? q.street + ', ' : ''}${q.city}` : 'Ma position'), km, dpk: Math.round(dpk * 10) / 10, dir: bear.map(b => Math.round(b / rad)), spots: O, t: Date.now() };
+    try { res.cl = { run: await climbs(res, 'run', (t, p) => tick(t, .9 + .1 * p)) }; } catch (e) { /* mesuré plus tard, à la demande */ }
+    return res;
   }
   // directions classées selon le relief traversé
   function dirs(h, G, R) { return [0, 1, 2, 3, 4, 5, 6, 7].map(i => { const b = i * Math.PI / 4, c = off(h, b, R), L = G.filter(g => hav(c, g) < R * 1.3); return { b, v: L.length ? L.reduce((s, g) => s + g.r, 0) / L.length : 0 }; }).sort((a, b) => b.v - a.v).map(x => x.b); }
 
   const P = a => ({ la: a[0], lo: a[1] });
+
+  /* ---------- côtes classées par pente, mesurée le long des chemins ---------- */
+  const GRADES = [[3, 2.5, 4, '3 %'], [5, 4, 6.5, '5 %'], [8, 6.5, 9, '8 %'], [10, 9, 11.5, '10 %'], [12, 11.5, 30, '12 % et +']];
+  const gradeOf = g => (GRADES.find(x => g >= x[1] && g < x[2]) || [0])[0];
+  async function sampled(path) {
+    let d = 0; path.forEach((p, i) => { if (i) d += hav(path[i - 1], p); p.d = d; }); const S = []; let k = 1, st = Math.max(20, d / 600);
+    for (let x = 0; x <= d; x += st) { while (k < path.length - 1 && path[k].d < x) k++; const a = path[k - 1], b = path[k], u = b.d > a.d ? (x - a.d) / (b.d - a.d) : 0; S.push({ la: a.la + (b.la - a.la) * u, lo: a.lo + (b.lo - a.lo) * u, d: x }); }
+    const z = await heights(S); if (z.some(v => v == null)) return [];
+    return S.map((p, i) => ({ ...p, e: (z[Math.max(0, i - 1)] + z[i] + z[Math.min(z.length - 1, i + 1)]) / 3 }));
+  }
+  // Meilleure montée régulière d'une trace pour une plage de pente donnée
+  function steady(S, lo, hi) {
+    let best = null;
+    for (let i = 0; i < S.length - 3; i++) {
+      let top = S[i].e;
+      for (let j = i + 1; j < S.length; j++) {
+        const L = S[j].d - S[i].d; if (L > 2000 || top - S[j].e > 2) break; top = Math.max(top, S[j].e); if (L < 80) continue;
+        const dz = S[j].e - S[i].e, g = dz / L * 100; if (g < lo || g >= hi || dz < 6 || best && dz <= best.dz) continue;
+        let ok = 0, n = 0, mx = 0; for (let a = i, b = i; b <= j; b++) { while (S[b].d - S[a].d > 62) a++; if (S[b].d - S[a].d < 38) continue; const q = (S[b].e - S[a].e) / (S[b].d - S[a].d) * 100; n++; if (q >= lo - 2.5 && q <= hi + 3) ok++; mx = Math.max(mx, q); }
+        if (n && ok / n >= .7) best = { dz, g, len: L, max: Math.max(mx, g), P: S.slice(i, j + 1) };
+      }
+    }
+    return best;
+  }
+  async function climbs(z, sp, tick) {
+    const out = [], h = { la: z.la, lo: z.lo }; let fails = 0;
+    for (let i = 0; i < z.spots.length; i++) {
+      tick('Mesure des pentes sur les chemins', i / z.spots.length); const s = z.spots[i], W = [s.a, s.b, ...(s.c ? [s.c, s.e] : []), ...(s.m || []).flat(), s.a].map(P);
+      try {
+        const S = await sampled(await route(W, sp, 1)), B = S.slice().reverse().map(p => ({ ...p, d: S.at(-1).d - p.d }));
+        for (const [k, lo, hi] of GRADES) for (const c of [steady(S, lo, hi), steady(B, lo, hi)]) if (c && !c.P.some(banned)) out.push({ k, n: s.n, s: s.s, km: Math.round(hav(h, c.P[0]) / 100) / 10, dz: Math.round(c.dz), len: Math.round(c.len / 10) * 10, g: Math.round(c.g * 10) / 10, max: Math.round(c.max), p: c.P.map(p => [f5(p.la), f5(p.lo), Math.round(p.e * 10) / 10]) });
+      } catch (e) { fails++; }
+    }
+    if (z.spots.length && fails === z.spots.length) throw new Error('itinéraires indisponibles');
+    const R = [], far = Math.max(8, z.km), v = c => c.dz * (1 - .4 * Math.min(1, c.km / far));
+    for (const [k] of GRADES) R.push(...out.filter(c => c.k === k).sort((a, b) => v(b) - v(a)).filter((c, i, A) => A.findIndex(q => hav(P(q.p[0]), P(c.p[0])) < 200 || hav(P(q.p.at(-1)), P(c.p.at(-1))) < 120) === i).slice(0, 5));
+    return R;
+  }
+  // Transforme une côte en parcours de montées répétées ; max : longueur utile par montée
+  function repeats(c, laps, max) {
+    let U = c.p.map(p => ({ la: p[0], lo: p[1], e: p[2], d: 0 })); U.forEach((p, i) => { if (i) p.d = U[i - 1].d + hav(U[i - 1], p); });
+    if (max && U.at(-1).d > max * 1.3) { // séance courte : le tronçon dont la pente colle le mieux à la moyenne
+      let b = null; for (let i = 0; i < U.length; i++) { const j = U.findIndex(p => p.d - U[i].d >= max * .97); if (j < 0) break; const x = Math.abs((U[j].e - U[i].e) / (U[j].d - U[i].d) * 100 - c.g); if (!b || x < b.x) b = { x, i, j }; }
+      if (b) { const o = U[b.i].d; U = U.slice(b.i, b.j + 1).map(p => ({ ...p, d: p.d - o })); }
+    } const L = U.at(-1).d, pts = [...U, ...U.slice(0, -1).reverse().map(p => ({ ...p, d: 2 * L - p.d }))], asc = Math.round(U.at(-1).e - U[0].e);
+    return { k: 'spot', rep: 1, hill: 1, n: c.n, s: c.s, far: c.km, g: Math.round((U.at(-1).e - U[0].e) / L * 1000) / 10, max: c.max, up1: Math.round(L), pts, dist: 2 * L, asc, laps, T: 2 * L * laps, U: asc * laps };
+  }
+
   // Cherche des parcours : boucles depuis chez toi, boucle par les côtes proches, secteurs vallonnés en voiture
   async function search(z, o, tick) {
     const m = o.km * 1000, sp = o.sp, want = o.up || 0, out = [], h = { la: z.la, lo: z.lo }, hilly = want / o.km > 8, B = z.dir.map(d => d * rad), errs = [];
@@ -141,7 +193,7 @@
   // Répète la boucle pour la trace à suivre
   const full = r => { const o = []; for (let i = 0; i < r.laps; i++) for (const p of i ? r.pts.slice(1) : r.pts) o.push({ ...p, d: p.d + i * r.dist }); return o; };
   // Équivalents quand il manque du dénivelé
-  const equiv = (m, s) => `${s ? `${Math.max(1, Math.round(m / s.dz))} montées de la côte de ${s.n} (${s.dz} m), ` : ''}${Math.round(m / 3 / 5) * 5} étages d’escalier ou ${Math.max(5, Math.round(m / 9.3 / 5) * 5)} min de marche rapide sur tapis à 8 %`;
+  const equiv = (m, s) => `${s ? `${Math.max(1, Math.round(m / s.dz))} montées de la côte de ${s.n} (${s.dz} m), ` : ''}${Math.round(m / 3 / 5) * 5} étages d’escalier ou ${Math.max(5, Math.round(m / 9.3 / 5) * 5)} min de marche rapide sur tapis à 8 %`;
   const flat = d => d < 8 ? 'terrain plat' : d < 15 ? 'terrain peu vallonné' : d < 25 ? 'terrain vallonné' : 'terrain très vallonné';
 
   // Sites connus des traileurs, affichés s'ils sont dans ton rayon (position : commune)
@@ -153,5 +205,5 @@
     { la: 47.645, lo: -1.820, n: 'Guémené-Penfao, la vallée du Don', t: 'Grande boucle de 26 km et environ 580 m de dénivelé, sur les crêtes rocheuses.', u: 'https://www.visugpx.com/topos/H4fOom6CpN' },
     { la: 47.316, lo: -1.406, n: 'Sentier des Coteaux et des Coulées, Mauves-sur-Loire', t: '11 km et environ 250 m de dénivelé entre la Loire et les vallons, à faire deux fois pour une sortie longue.', u: 'https://admin-rando.loire-atlantique.fr/api/fr/treks/10250/sentier-des-coteaux-et-des-coulees.pdf' }];
   const known = z => KNOWN.map(k => ({ ...k, km: Math.round(hav(z, k) / 1000) })).filter(k => k.km <= Math.max(z.km, 10) * 1.3).sort((a, b) => a.km - b.km);
-  root.Lieu = { address, reverse, analyse, search, full, equiv, flat, known, trim, poly6, measure, banned };
+  root.Lieu = { address, reverse, analyse, search, full, equiv, flat, known, trim, poly6, measure, banned, climbs, repeats, steady, GRADES, gradeOf };
 })(typeof self !== 'undefined' ? self : globalThis);

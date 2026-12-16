@@ -18,6 +18,7 @@
   };
   const PHASES = { base: 'Bases', dev: 'Développement', spe: 'Spécifique', aff: 'Affûtage', course: 'Semaine de course', apres: 'Récupération' };
 
+  const fr1 = x => String(Math.round(x * 10) / 10).replace('.', ',');
   /* ---------- allures de référence ---------- */
   function refs(p, acts, now = Date.now()) {
     const k = C().level(p).k, b = (s, t, d) => p['perf_' + s] >= 0 ? t[p['perf_' + s]] : d[k];
@@ -72,7 +73,9 @@
       if (out.go && best && best.dz >= 20) return { up: tgt, away: 1, st: [['Sortie en relief', `Vise ${tgt} m de montée du côté de ${best.n}, à ${Math.round(best.km)} km à vol d’oiseau (côte de ${best.dz} m). Touche « Trouver un parcours » pour la boucle à suivre.`]] };
       const miss = out.rest ? 0 : r5(Math.min((tgt - home) * .5, [60, 100, 150, 200][R.k])); return { up: home, st: [['Dénivelé', `Reste près de chez toi : environ ${home} m de montée.`], ...(miss >= 40 && sp === 'run' ? [['Pour compenser', `Ajoute environ ${miss} m, en fin de séance et sans forcer : ${root.Lieu ? root.Lieu.equiv(miss, climb) : `${miss} m de côtes`}.`]] : [])] };
     };
-    const where = climb ? [['Où', `Côte près de ${climb.n}${climb.s ? `, ${climb.s}` : ''}, à ${String(climb.km).replace('.', ',')} km : ${climb.dz} m de montée sur ${climb.len} m. Si elle est trop courte, enchaîne deux montées par répétition.`]] : Z && Z.spots[0] ? [['Où', `Pas de vraie côte près de chez toi : utilise un pont, un escalier ou un tapis à 8 %, ou va vers ${Z.spots[0].n} (${Math.round(Z.spots[0].km)} km).`]] : [];
+    // Pente conseillée selon l'effort : courte et raide pour la puissance, longue et modérée pour l'endurance de force
+    const where = g => { const L = Z && Z.cl && Z.cl.run || [], c = L.filter(x => x.k === g && x.km <= Math.max(8, Z.km)).sort((a, b) => a.km - b.km)[0]; return [...(c ? [['Où', `Côte à ${fr1(c.g)} % près de ${c.n}, à ${fr1(c.km)} km : ${c.dz} m de montée sur ${c.len} m. Touche « Choisir une côte » pour en comparer d’autres.`]] : where0)]; };
+    const where0 = climb ? [['Où', `Côte près de ${climb.n}${climb.s ? `, ${climb.s}` : ''}, à ${String(climb.km).replace('.', ',')} km : ${climb.dz} m de montée sur ${climb.len} m. Si elle est trop courte, enchaîne deux montées par répétition.`]] : Z && Z.spots[0] ? [['Où', `Pas de vraie côte près de chez toi : utilise un pont, un escalier ou un tapis à 8 %, ou va vers ${Z.spots[0].n} (${Math.round(Z.spots[0].km)} km).`]] : [];
     const easy = `Allure ${pace(1.38)} à ${pace(1.24)}, ${z(.65, .76)}. Tu dois pouvoir parler.`;
     return {
       easy(sp, m) {
@@ -86,21 +89,21 @@
           const w = ['Échauffement', '15 min de footing facile, puis 3 accélérations progressives.'], f = ['Retour au calme', '10 min très faciles.'];
           if (ph === 'aff') return S('run', 'Rappel de vitesse', 40, [w, ['Séance', `4 × 2 min à ${c.type === 'route' ? rp('') : pace(1.04)}, 2 min de trot entre chaque.`], f], { e: 6 });
           if (ph === 'base') {
-            if (i % 2 || hilly) { const r = n(8, u, 5); return S('run', 'Côtes courtes', 25 + r * 2.5, [w, ['Séance', `${r} × 45 s en côte à effort soutenu, descente en trottinant.`], ...where, f], { e: 7 }); }
+            if (i % 2 || hilly) { const r = n(8, u, 5); return S('run', 'Côtes courtes', 25 + r * 2.5, [w, ['Séance', `${r} × 45 s en côte à effort soutenu, descente en trottinant.`], ['Pente conseillée', 'Environ 8 %, ou 5 % en allongeant un peu la montée.'], ...where(8), f], { e: 7, pente: 8 }); }
             const r = n(14, u, 8); return S('run', 'Fractionné 30/30', 25 + r, [w, ['Séance', `${r} × 30 s vite (${pace(.92)}), 30 s de trot.`], f], { e: 7 });
           }
           if (ph === 'dev') {
             if (i % 2) { const r = n(5, u, 3); return S('run', 'Fractionné long', 25 + r * 5.5, [w, ['Séance', `${r} × 3 min à ${pace(.97)}, 2 min 30 de trot.`], f], { e: 8 }); }
             const t = r5(8 * q * (.9 + .4 * u)); return S('run', 'Séance au seuil', 25 + 3 * (t + 3), [w, ['Séance', `3 × ${t} min à ${pace(1.05)}, ${z(.83, .89)}, 3 min de trot.`], f], { e: 7 });
           }
-          if (c.type === 'trail') { const r = n(5, u, 3); return S('run', 'Côtes longues', 25 + r * 7, [w, ['Séance', `${r} × 3 min 30 en montée à l’effort de course, descente souple en travaillant le pied.`], ['Astuce', 'Alterne course et marche rapide dans les parties raides.'], ...where, f], { e: 7 }); }
+          if (c.type === 'trail') { const r = n(5, u, 3); return S('run', 'Côtes longues', 25 + r * 7, [w, ['Séance', `${r} × 3 min 30 en montée à l’effort de course, descente souple en travaillant le pied.`], ['Astuce', 'Alterne course et marche rapide dans les parties raides.'], ['Pente conseillée', 'Environ 5 %, jusqu’à 8 % pour un trail très raide.'], ...where(5), f], { e: 7, pente: 5 }); }
           if (c.type === 'route' && c.km > 12) { const t = c.km > 30 ? r5(15 * q * (.8 + .4 * u)) : r5(10 * q * (.9 + .4 * u)); return S('run', 'Allure course', 25 + 3 * (t + 3), [w, ['Séance', `3 × ${t} min à ton allure de course (${rp('')}), 3 min de trot.`], f], { e: 7 }); }
           const r = n(5, u, 3); return S('run', 'Allure course', 25 + r * 6.5, [w, ['Séance', `${r} × 4 min à ${c.type === 'route' ? `ton allure de course (${rp('')})` : pace(1.04)}, 2 min 30 de trot.`], f], { e: 8 });
         }
         if (sp === 'bike') {
           const w = ['Échauffement', '15 min faciles, avec 3 × 1 min en cadence rapide.'], f = ['Retour au calme', '10 min en moulinant.'];
           if (ph === 'aff') return S('bike', 'Rappel de rythme', 50, [w, ['Séance', '3 × 4 min à l’allure de course, 4 min faciles.'], f], { e: 6 });
-          if (ph === 'base') { const r = n(4, u, 3); return S('bike', 'Force et cadence', 25 + r * 8, [w, ['Séance', `${r} × 5 min en légère montée ou gros braquet, 55 à 65 tours par minute, ${z(.75, .84)}. 3 min souples entre chaque.`], ['Attention', 'Si tes genoux sont sensibles, reste à 80 tours par minute.'], f], { e: 6 }); }
+          if (ph === 'base') { const r = n(4, u, 3); return S('bike', 'Force et cadence', 25 + r * 8, [w, ['Séance', `${r} × 5 min en légère montée ou gros braquet, 55 à 65 tours par minute, ${z(.75, .84)}. 3 min souples entre chaque.`], ['Attention', 'Si tes genoux sont sensibles, reste à 80 tours par minute.'], f], { e: 6, pente: 5 }); }
           const t = r5((ph === 'dev' ? 10 : 15) * q * (.9 + .3 * u)); return S('bike', ph === 'dev' ? 'Seuil à vélo' : hilly ? 'Montées à allure course' : 'Allure course à vélo', 25 + 3 * (t + 5), [w, ['Séance', `3 × ${t} min ${ph === 'dev' ? `soutenues, ${z(.83, .9)}` : `à l’effort de course${hilly ? ', en montée si possible' : ''}, ${z(.78, .87)}`}. 5 min faciles entre chaque.`], f], { e: 7 });
         }
         const w = ['Échauffement', '200 m souples, puis 4 × 50 m en éducatifs (rattrapé, poings fermés).'], f = ['Retour au calme', '100 m sur le dos.'], o = c.type === 'tri' || c.type === 'nage' && c.km >= 1.5;
