@@ -22,6 +22,10 @@ Les fichiers de `data/` sont chiffrés (AES-256-GCM, clé dérivée par PBKDF2).
 
 Une page web n'a pas accès à Santé. Importe l'export complet (Santé → photo de profil → Exporter toutes les données de santé) ou un fichier FIT/GPX d'une app d'export.
 
+## Strava
+
+**Profil → Importer de Strava** : lit l'archive officielle du compte (`activities.csv` et le dossier `activities/`). Pas de connexion par l'API : sa politique (juin 2026) limite la conservation des données à 7 jours et interdit de les combiner avec d'autres sources.
+
 ## Plan d'entraînement
 
 Onglet **Plan** : date, type, distance, dénivelé et temps visé de la course. Au plus 3 entraînements et 2 récupérations actives par semaine.

@@ -89,27 +89,29 @@ async function addActivity(raw, extra = {}) {
 
 async function importFiles(files) {
   if (busy || !files.length) return; busy = true;
-  sheet('Import en cours', '<p class="mut" id="imsg">Lecture…</p><div class="pbar"><i id="ibar"></i></div><p class="sm mut">Garde l’app ouverte. Un export Santé complet peut prendre quelques minutes.</p>', true);
+  sheet('Import en cours', '<p class="mut" id="imsg">Lecture…</p><div class="pbar"><i id="ibar"></i></div><p class="sm mut">Garde l’app ouverte. Un export complet, Santé ou Strava, peut prendre quelques minutes.</p>', true);
   const prog = (t, p) => { const m = $('#imsg'); if (m) { m.textContent = t; $('#ibar').style.width = Math.round(Math.min(1, p) * 100) + '%'; } };
-  const R = { add: [], dup: 0, other: 0, err: [] };
+  const R = { add: [], dup: 0, other: 0, bad: 0, err: [] };
   for (const f of files) {
     try {
       prog(f.name, 0);
       if (/\.json$/i.test(f.name)) { R.add.push(...await restore(await f.text(), prog)); continue; }
-      const L = await Parse.file(f, f.name, { tick: prog, skip: a => { const t = twin(a); return !!(t && t.gps); } });
+      const save = async a => { let r; try { r = await addActivity(a, a.notes ? { notes: a.notes } : {}); } catch (e) { throw { store: e }; } r.act ? R.add.push(r.act) : R.dup++; };
+      const L = await Parse.file(f, f.name, { tick: prog, each: async a => { R.strava = true; await save(a); }, known: a => { R.strava = true; const t = twin(a); return !!t && (t.gps || !!t.n || !a.file); }, skip: a => { const t = twin(a); return !!(t && t.gps); } });
       for (let i = 0; i < L.length; i++) {
         if (L.length > 1) prog('Enregistrement', i / L.length);
-        if (L[i].sport === 'other') { R.other++; continue; }
+        if (L[i].dupe) { R.dup++; continue; } if (L[i].bad) { R.bad++; continue; } if (L[i].sport === 'other') { R.other++; continue; }
         const r = await addActivity(L[i]); r.act ? R.add.push(r.act) : R.dup++;
       }
     } catch (e) { console.error(e); R.err.push(`${f.name} : ${e.code ? 'enregistrement impossible' : e.message || 'illisible'}`); }
   }
+  if (R.strava) await db.set('meta', 'strava', { vu: Date.now() }).catch(() => {});
   busy = false; closeSheet();
   if (files.length && R.add.length === 1 && !R.err.length && !R.dup) { open(R.add[0].id); toast('Activité ajoutée'); return; }
   render();
   if (!R.add.length && R.dup === 1 && !R.err.length && !R.other) return toast('Cette activité est déjà enregistrée');
   const row = (a, b) => b ? `<div><span>${a}</span><b class="num">${b}</b></div>` : '';
-  sheet('Import terminé', `<div class="rows">${row('Activités ajoutées', R.add.length || '0')}${row('Déjà enregistrées', R.dup)}${row('Autres sports, ignorés', R.other)}</div>${R.err.length ? `<p class="foot">${R.err.map(esc).join('<br>')}</p>` : ''}<div class="btns"><button class="btn" data-a="close">OK</button></div>`);
+  sheet('Import terminé', `<div class="rows">${row('Activités ajoutées', R.add.length || '0')}${row('Déjà enregistrées', R.dup)}${row('Autres sports, ignorés', R.other)}${row('Illisibles', R.bad)}</div>${R.err.length ? `<p class="foot">${R.err.map(esc).join('<br>')}</p>` : ''}<div class="btns"><button class="btn" data-a="close">OK</button></div>`);
 }
 
 /* ---------- sauvegarde ---------- */
@@ -264,7 +266,7 @@ const V = {
     <h2>Apparence</h2><div class="rows"><button data-a="style"><span>Style de l’app</span><b>${STY[document.documentElement.dataset.style][0]} ${I(ICO.chev).replace('ic ', 'ic" style="display:inline;vertical-align:-4px')}</b></button></div>
     <h2>Blessure</h2><div class="rows"><button data-t="reprise"><span>Reprise après blessure</span><b>${rep ? repOn() ? `Étape ${rep.i + 1} sur ${rep.st.length}` : 'Terminée' : ''} ${I(ICO.chev).replace('ic ', 'ic" style="display:inline;vertical-align:-4px')}</b></button></div>
     <h2>Repères cardiaques</h2><div class="rows"><div><span>Fréquence max${prof.fcmax ? '' : ' (estimée)'}</span><b class="num">${Coach.hrMax(prof)} bpm</b></div><div><span>Au repos${prof.fcrepos ? '' : ' (estimée)'}</span><b class="num">${Coach.hrRest(prof)} bpm</b></div></div>
-    <h2>Montres et données</h2><div class="rows"><button data-a="garmin"><span>Synchronisation Garmin</span>${I(ICO.chev)}</button><button data-a="add"><span>Importer des fichiers</span>${I(ICO.chev)}</button><button data-a="backup" ${acts.length ? '' : 'disabled'}><span>Sauvegarder toutes mes activités</span>${I(ICO.down)}</button></div><p class="foot">${cl ? 'Tes activités sont enregistrées dans l’espace privé de cette page, lié à ton compte Claude.' : 'Tes activités restent sur cet appareil. Fais une sauvegarde de temps en temps : elle se restaure par « Importer des fichiers ».'}</p>`;
+    <h2>Montres et données</h2><div class="rows"><button data-a="garmin"><span>Synchronisation Garmin</span>${I(ICO.chev)}</button><button data-a="strava"><span>Importer de Strava</span>${I(ICO.chev)}</button><button data-a="add"><span>Importer des fichiers</span>${I(ICO.chev)}</button><button data-a="backup" ${acts.length ? '' : 'disabled'}><span>Sauvegarder toutes mes activités</span>${I(ICO.down)}</button></div><p class="foot">${cl ? 'Tes activités sont enregistrées dans l’espace privé de cette page, lié à ton compte Claude.' : 'Tes activités restent sur cet appareil. Fais une sauvegarde de temps en temps : elle se restaure par « Importer des fichiers ».'}</p>`;
   },
 };
 const DEMO = '<div class="btns"><button class="btn sec" data-a="undemo">Retirer les exemples</button></div>';
@@ -634,6 +636,7 @@ function addSheet() {
   sheet('Ajouter une activité', `<button class="btn" data-a="choose">${I(ICO.up)}Choisir des fichiers</button><p class="foot">FIT, GPX, TCX, ZIP ou sauvegarde Allure. Tu peux en choisir plusieurs : rien n’est remplacé et les doublons sont repérés.</p>
   ${how('watch', 'Montre Garmin', `<ol><li>Sur connect.garmin.com, ouvre l’activité.</li><li>Touche la roue dentée, puis « Exporter le fichier » pour le FIT, ou « Exporter au format GPX ».</li><li>Choisis ce fichier ici, sans le décompresser.</li></ol><p><button class="link" data-a="garmin">Activer la synchronisation automatique</button></p>`)}
   ${how('rec', 'Apple Watch', '<ol><li>Ouvre l’app Santé et touche ta photo en haut à droite.</li><li>Touche « Exporter toutes les données de santé », puis « Enregistrer dans Fichiers ».</li><li>Choisis ici l’archive ZIP : toutes tes courses, sorties vélo et nages arrivent d’un coup.</li></ol><p class="mut sm">Pour une seule séance, une app comme HealthFit exporte un fichier FIT ou GPX, courbe cardiaque comprise.</p>')}
+  ${how('act', 'Strava', '<p>Importe tout ton historique avec l’archive de ton compte.</p><p><button class="btn sec" data-a="strava">Importer de Strava</button></p>')}
   ${how('pen', 'Saisir à la main', '<p><button class="btn sec" data-a="manual">Nouvelle séance sans fichier</button></p>')}`);
 }
 function form(a) {
@@ -649,6 +652,16 @@ function form(a) {
       } else { const sp = a.sport; Object.assign(a, { sport: g('s'), name: g('n') || autoName({ ...a, sport: g('s') }), notes: g('o') }); if (sp !== a.sport && SP[sp]) a.fixed = true; await saveAct(a); closeSheet(); render(); }
     } catch (x) { fail(x); }
   };
+}
+
+/* ---------- Strava : archive officielle du compte, seule voie qui permet de garder l'historique ---------- */
+async function stravaSheet() {
+  const c = await db.get('meta', 'strava').catch(() => null), n = acts.filter(a => a.src === 'Strava').length;
+  sheet('Importer de Strava', `${c ? `<div class="rows" style="margin-bottom:14px"><div><span>Dernier import</span><b>${cap(D(c.vu, { day: 'numeric', month: 'long', year: 'numeric' }))}</b></div><div><span>Séances venues de Strava</span><b class="num">${n}</b></div></div>` : '<p class="mut">Récupère tout ton historique : tracés, cœur, noms et descriptions. C’est gratuit, même sans abonnement Strava.</p>'}
+  <ul class="card adv" style="margin-top:14px"><li><small>1</small><h3>Demande ton archive</h3><p>Ouvre <a class="link" style="padding:0" href="https://www.strava.com/account" target="_blank" rel="noopener">strava.com, Mon compte</a> dans Safari ou sur un ordinateur, pas dans l’app Strava. Sous « Télécharger votre compte », touche « Commencer », puis « Demander ». Laisse la partie « Supprimer » de côté.</p></li><li><small>2</small><h3>Attends l’e-mail</h3><p>Strava envoie un lien, parfois après quelques heures. Enregistre le fichier ZIP dans Fichiers, sans l’ouvrir.</p></li><li><small>3</small><h3>Choisis le ZIP ici</h3><p>Seuls la course, le vélo et la natation sont gardés. Les séances déjà dans Allure ne sont pas ajoutées deux fois.</p></li></ul>
+  <div class="btns"><button class="btn" data-a="choose">${I(ICO.up)}Choisir l’archive Strava</button></div>
+  <h2>Tes prochaines séances</h2><div class="rows"><button data-a="garmin"><span>Garmin<br><span class="mut sm">Arrivée automatique, sans passer par Strava</span></span>${I(ICO.chev)}</button><button data-a="add"><span>Apple Watch ou une seule séance<br><span class="mut sm">Export Santé, ou « Exporter l’original » sur strava.com</span></span>${I(ICO.chev)}</button></div>
+  <p class="foot">Tu peux aussi refaire une archive Strava de temps en temps : seules les nouvelles séances s’ajoutent. La connexion directe n’est pas proposée, car les règles de Strava interdisent à une app reliée de garder tes séances plus de 7 jours.</p>`);
 }
 
 /* ---------- synchronisation Garmin : fichiers chiffrés déposés par l'action GitHub ---------- */
@@ -718,7 +731,7 @@ const A = {
   },
   async undemo() { try { for (const a of acts.filter(x => x.demo)) { await db.del('activites', a.id); await db.del('traces', a.id); acts = acts.filter(x => x !== a); } } catch (e) { fail(e); } render(); },
   full() { const b = $('.mapbox'), f = b.classList.toggle('full'); document.body.style.overflow = f ? 'hidden' : ''; b.querySelector('.fs').innerHTML = I(f ? ICO.x : ICO.full); b.querySelector('.fs').setAttribute('aria-label', f ? 'Réduire la carte' : 'Agrandir la carte'); $('#tabs').hidden = f; if (map) { map.invalidateSize(); map.fitBounds(map._fit, { padding: [30, 30] }); } },
-  layer() { if (map) { lay = (lay + 1) % LAY.length; setLayer(); } }, garmin: () => garminSheet(),
+  layer() { if (map) { lay = (lay + 1) % LAY.length; setLayer(); } }, garmin: () => garminSheet(), strava: stravaSheet,
   genkey() { const c = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.getRandomValues(new Uint8Array(200)); $('#g-k').value = [...r].filter(x => x < 248).slice(0, 24).map(x => c[x % 31]).join('').replace(/(.{6})(?=.)/g, '$1-'); if (navigator.clipboard) navigator.clipboard.writeText($('#g-k').value).then(() => toast('Clé générée et copiée'), () => toast('Clé générée, copie-la')); },
   async syncon() { const k = $('#g-k').value.trim(); if (k.length < 20) return toast('La clé doit faire au moins 20 caractères'); const c = await db.get('meta', 'garmin') || {}; await db.set('meta', 'garmin', { ...c, cle: k }); sync(true); }, syncnow: () => sync(true),
   async syncoff() { await db.del('meta', 'garmin'); closeSheet(); toast('Synchronisation désactivée. Tes activités sont conservées.'); },

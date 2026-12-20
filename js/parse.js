@@ -289,11 +289,48 @@
     return out;
   }
 
+  /* ---------- Archive de compte Strava : activities.csv et dossier activities/ ---------- */
+  function csv(s) {
+    const R = []; let r = [], c = '', q = false;
+    for (let i = 0; i < s.length; i++) { const x = s[i]; if (q) { if (x === '"') { if (s[i + 1] === '"') { c += x; i++; } else q = false; } else c += x; } else if (x === '"') q = true; else if (x === ',') { r.push(c); c = ''; } else if (x === '\n') { r.push(c); R.push(r); r = []; c = ''; } else if (x !== '\r') c += x; }
+    if (c || r.length) { r.push(c); R.push(r); } return R;
+  }
+  // « Dec 20, 2026, 9:12:03 AM » ou « 20 déc. 2026 à 09:12:03 », toujours en temps universel
+  const MO = [/^jan/, /^f[eé]v|^feb/, /^mar/, /^a[vp]r/, /^mai|^may/, /^juin|^jun/, /^juil|^jul/, /^ao[uû]|^aug/, /^sep/, /^oct/, /^nov/, /^d[eé]c/];
+  function sdate(t) {
+    t = String(t || '').toLowerCase().replace(/[\u00a0\u202f]/g, ' '); const h = /(\d{1,2}):(\d\d)(?::(\d\d))?\s*(am|pm)?/.exec(t), iso = /(\d{4})-(\d\d)-(\d\d)/.exec(t); if (!h) return null;
+    let H = +h[1]; if (h[4]) H = H % 12 + (h[4] === 'pm' ? 12 : 0); let y, m, d;
+    if (iso) [y, m, d] = [+iso[1], iso[2] - 1, +iso[3]]; else { const w = (t.match(/[a-zéûà]+/g) || []).map(x => MO.findIndex(r => r.test(x))).find(x => x >= 0), n = t.slice(0, h.index).match(/\d+/g) || []; m = w; y = +n.find(x => x.length === 4); d = +n.find(x => x.length < 3); }
+    const o = Date.UTC(y, m, d, H, +h[2], +(h[3] || 0)); return isNaN(o) || m == null ? null : o;
+  }
+  const dec1 = v => { v = String(v ?? '').replace(/[\s\u00a0\u202f]/g, ''); return num(/^-?\d+,\d+$/.test(v) ? v.replace(',', '.') : v); };
+  async function strava(z, idx, o) {
+    const [head, ...L] = csv((await new Response(await z.stream(idx)).text()).replace(/^\ufeff/, '')), root_ = idx.name.replace(/activities\.csv$/i, ''), by = new Map(z.list.map(f => [f.name, f])), out = [];
+    // Les titres de colonnes suivent la langue du compte : on cherche le titre, sinon la place habituelle
+    const at = (re, last, pos) => { const I = head.map((h, i) => re.test(h.trim()) ? i : -1).filter(i => i >= 0); return I.length ? last ? I.at(-1) : I[0] : pos; };
+    const C = { date: at(/^(activity date|date de l.activité)$/i, 0, 1), name: at(/^(activity name|nom de l.activité)$/i, 0, 2), type: at(/^(activity type|type d.activité)$/i, 0, 3), desc: at(/^(activity description|description.*)$/i, 0, 4), file: at(/^(filename|nom (du|de) fichier)$/i, 0, 12), el: at(/^(elapsed time|temps écoulé)$/i, 1, 15), mv: at(/^(moving time|(temps|durée) de déplacement)$/i, 1, 16), dist: at(/^distance$/i, 1, 17), asc: at(/^(elevation gain|dénivelé positif)$/i, 1, 20) };
+    const R = L.filter(r => r.length > 4);
+    for (let i = 0; i < R.length; i++) {
+      const r = R[i], ty = sportFrom(r[C.type]), st = sdate(r[C.date]), el = dec1(r[C.el]); if (o.tick) o.tick(`Strava : ${i + 1} sur ${R.length}`, i / R.length);
+      const meta = { sport: ty, name: (r[C.name] || '').trim().slice(0, 80) || null, start: st, elapsed: el, moving: dec1(r[C.mv]) || el, dist: dec1(r[C.dist]), asc: dec1(r[C.asc]), src: 'Strava' }, note = (r[C.desc] || '').trim().slice(0, 3000), fn = (r[C.file] || '').trim(), f = fn && by.get(root_ + fn);
+      if (ty === 'other') { out.push({ sport: 'other' }); continue; }
+      const sent = async a => { if (note) a.notes = note; if (o.each) await o.each(a); else out.push(a); };
+      if (st != null && ty && o.known && o.known({ ...meta, file: !!f })) { out.push({ dupe: true }); continue; }
+      try {
+        if (f) { const A = (await file(new Blob([await z.read(f)]), f.name, {})).filter(a => !a.route); if (!A.length) throw new Error('vide');
+          for (const a of A) { if (A.length === 1) { if (ty) a.sport = ty; else if (a.src === 'GPX') a.sport = 'other'; if (meta.name) a.name = meta.name; for (const k of ['start', 'elapsed', 'moving', 'dist', 'asc']) if (a[k] == null) a[k] = meta[k]; } a.src = 'Strava'; if (a.sport === 'other') out.push({ sport: 'other' }); else await sent(a); } continue; }
+        throw new Error('sans fichier');
+      } catch (e) { if (e.store) throw e.store; if (ty && st != null && meta.moving > 0) await sent(finish({ ...meta, pts: [] })); else out.push({ bad: true }); } // sans tracé lisible, on garde au moins le résumé
+    }
+    return out;
+  }
+
   /* ---------- Entrée unique ---------- */
   async function file(blob, name, o = {}) {
     const h = new Uint8Array(await blob.slice(0, 600).arrayBuffer());
     if (h[0] === 0x50 && h[1] === 0x4B) {
-      const z = await zip(blob), xml = z.list.some(f => /\.xml$/i.test(f.name) && !/cda/i.test(f.name));
+      const z = await zip(blob), sv = z.list.find(f => /(^|\/)activities\.csv$/i.test(f.name) && !/__MACOSX/.test(f.name)); if (sv) return strava(z, sv, o);
+      const xml = z.list.some(f => /\.xml$/i.test(f.name) && !/cda/i.test(f.name));
       if (xml) return health(z, o);
       const L = z.list.filter(f => /\.(fit|gpx|tcx|zip|gz)$/i.test(f.name) && !/__MACOSX/.test(f.name)), out = []; let err = null;
       if (!L.length) throw new Error('Aucune activité dans cette archive');
