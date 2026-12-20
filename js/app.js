@@ -38,7 +38,7 @@ const when = t => { const k = Math.round((day0(t) - day0(Date.now())) / DAY); re
 const autoName = a => { const h = new Date(a.start).getHours(); return `${{ run: 'Course', bike: 'Sortie vélo', swim: 'Natation' }[a.sport]} ${h < 11 ? 'du matin' : h < 14 ? 'de midi' : h < 18 ? 'de l’après-midi' : 'du soir'}`; };
 
 /* ---------- état ---------- */
-let db, prof = null, plan = null, wkPlan = null, lieu = null, acts = [], tab = 'recup', cur = null, filter = 'all', metric = 'moving', wkSel = 11, map = null, busy = false;
+let db, prof = null, plan = null, rep = null, wkPlan = null, lieu = null, acts = [], tab = 'recup', cur = null, filter = 'all', metric = 'moving', wkSel = 11, map = null, busy = false;
 const sorted = () => acts.sort((a, b) => b.start - a.start);
 const fail = e => { console.error(e); toast(e && e.code === 'quota_exceeded' ? 'Espace de stockage plein' : 'Enregistrement impossible. Réessaie dans un instant.'); };
 const saveAct = a => db.set('activites', a.id, a);
@@ -117,7 +117,7 @@ async function backup() {
   toast('Préparation de la sauvegarde…');
   const tr = {}; for (const a of acts) if (a.n) tr[a.id] = await db.get('traces', a.id);
   if (plan) for (const s of allS()) if (s.route) tr[s.route.k] = await db.get('traces', s.route.k);
-  await saveFile(`Allure-sauvegarde-${D(Date.now(), { year: 'numeric', month: '2-digit', day: '2-digit' }).split('/').reverse().join('-')}.json`, JSON.stringify({ app: 'allure', v: 1, prof, plan, lieu, acts, traces: tr }), 'application/json');
+  await saveFile(`Allure-sauvegarde-${D(Date.now(), { year: 'numeric', month: '2-digit', day: '2-digit' }).split('/').reverse().join('-')}.json`, JSON.stringify({ app: 'allure', v: 1, prof, plan, rep, lieu, acts, traces: tr }), 'application/json');
 }
 async function restore(s, prog) {
   const o = JSON.parse(s); if (o.app !== 'allure' || !Array.isArray(o.acts)) throw new Error('ce n’est pas une sauvegarde Allure');
@@ -132,6 +132,7 @@ async function restore(s, prog) {
   if (!prof && o.prof) { prof = o.prof; await db.set('meta', 'profil', prof); }
   if (!plan && o.plan && Array.isArray(o.plan.w) && Plan.TYPES[o.plan.c && o.plan.c.type] && o.plan.w.every(w => Plan.PHASES[w.ph] && /^\d{4}-\d\d-\d\d$/.test(w.d) && w.s.every(s => /^\w+$/.test(s.id) && /^\d{4}-\d\d-\d\d$/.test(s.d) && (s.sp === 'rec' || SP[s.sp])))) { for (const s of o.plan.w.flatMap(w => w.s)) if (s.route) { if (/^r\w{4,20}$/.test(s.route.k) && o.traces && o.traces[s.route.k]) await db.set('traces', s.route.k, o.traces[s.route.k]); else delete s.route; } plan = o.plan; await savePlan(); }
   if (!lieu && o.lieu && isFinite(o.lieu.la) && isFinite(o.lieu.lo) && Array.isArray(o.lieu.spots) && o.lieu.spots.every(s => isFinite(s.km) && isFinite(s.dz) && isFinite(s.len))) { lieu = o.lieu; await db.set('meta', 'lieu', lieu); }
+  if (!rep && Reprise.valid(o.rep)) { rep = o.rep; await db.set('meta', 'reprise', rep); }
   sorted(); return out;
 }
 function crc(u) { let c = ~0; for (const b of u) { c ^= b; for (let k = 0; k < 8; k++) c = c >>> 1 ^ (c & 1 ? 0xEDB88320 : 0); } return ~c >>> 0; }
@@ -210,7 +211,7 @@ const warn = w => `<div class="warn ${w.s ? 's' : ''}">${I(ICO.warn)}<p>${esc(w.
 const TABS = [['recup', 'Récup', 'rec'], ['plan', 'Plan', 'cal'], ['ajout', 'Ajouter', 'plus'], ['activites', 'Activités', 'act'], ['bilan', 'Bilan', 'stat']];
 function nav() {
   $('#tabs').hidden = false;
-  $('#tabs').innerHTML = TABS.map(([k, t, i]) => k === 'ajout' ? `<button class="add" data-a="add" aria-label="Ajouter une activité"><span>${I(ICO[i])}</span></button>` : `<button data-t="${k}" ${!cur && tab === k ? 'aria-current="page"' : ''}>${I(ICO[i])}${t}</button>`).join('');
+  $('#tabs').innerHTML = TABS.map(([k, t, i]) => k === 'ajout' ? `<button class="add" data-a="add" aria-label="Ajouter une activité"><span>${I(ICO[i])}</span></button>` : `<button data-t="${k}" ${!cur && (tab === k || tab === 'reprise' && k === 'plan') ? 'aria-current="page"' : ''}>${I(ICO[i])}${t}</button>`).join('');
 }
 function row(a) {
   return `<button class="act ${a.sport}" data-o="${a.id}"><div class="th">${a.thumb ? `<svg class="t" viewBox="0 0 100 100" aria-hidden="true"><polyline points="${esc(a.thumb)}"/></svg>` : I(ICO[a.sport])}</div><div><b>${esc(a.name)}</b><span>${a.route ? 'Parcours importé' : cap(D(a.start, { weekday: 'short', day: 'numeric', month: 'short' }))}${a.demo ? ', exemple' : ''}</span></div><div class="r"><b class="num">${dist(a.dist, a.sport)}</b><span class="num">${a.route ? '' : dur(a.moving)}</span></div></button>`;
@@ -230,13 +231,13 @@ const EMPTY = () => `<div class="card" style="text-align:center;padding:30px 20p
 const V = {
   recup() {
     const l = Coach.level(prof), R = real(), head = `<div class="head"><div><h1>Récupération</h1><p class="mut">Niveau ${l.n.toLowerCase()}</p></div></div>`;
-    if (!R.length) return head + Coach.warnings(prof).map(warn).join('') + EMPTY() + nextSession();
+    if (!R.length) return head + Coach.warnings(prof).map(warn).join('') + (rep ? repCard() : '') + EMPTY() + nextSession();
     const W = Coach.windows(acts, prof), a = R[0], w = W.get(a.id), wk = Coach.week(acts, prof);
     if (!w) return head + EMPTY();
     const now = Date.now(), p = phase(w), left = Math.max(0, (w.end - now) / H), done = Math.min(1, Math.max(0, (now - w.from) / (w.end - w.from || 1))), C = 2 * Math.PI * 80;
     if (stop()) return head + `<section class="card hero repos"><h2>Consulte avant de reprendre</h2><p class="mut">Les durées de repos sont en pause tant que ce symptôme est signalé. Après l’avis de ton médecin, mets à jour le questionnaire dans ton profil.</p></section>${Coach.warnings(prof).map(warn).join('')}<h2>Ta dernière séance</h2><div class="list">${row(a)}</div>${acts.some(x => x.demo) ? DEMO : ''}`;
     return head + `<section class="card hero ${p}"><div class="ring"><svg viewBox="0 0 180 180" aria-hidden="true"><circle class="bg" cx="90" cy="90" r="80"/><circle class="fg" cx="90" cy="90" r="80" stroke-dasharray="${Math.max(.1, done * C)} ${C}"/></svg><div><b class="num">${p === 'pret' ? '100 %' : Coach.hm(Math.max(1, left))}</b><small>${p === 'pret' ? 'récupéré' : 'avant une séance intense'}</small></div></div><h2>${{ repos: 'Repos', facile: 'Séance facile possible', pret: 'Tu es prêt à repartir' }[p]}</h2><p class="mut">${Coach.next(prof, p)}</p>${p === 'pret' ? '' : steps(w)}</section>${Coach.warnings(prof, wk).map(warn).join('')}
-    ${nextSession()}<h2>Ta dernière séance</h2><div class="list">${row(a)}</div>${p === 'pret' ? '' : `<h2>Récupérer plus vite</h2>${advHtml(a, w)}`}
+    ${rep ? `<h2>Ma reprise</h2>${repCard()}` : (prof.sante || []).includes('blessure') ? repEntry() : ''}${nextSession()}<h2>Ta dernière séance</h2><div class="list">${row(a)}</div>${p === 'pret' ? '' : `<h2>Récupérer plus vite</h2>${advHtml(a, w)}`}
     <h2>Charge sur 7 jours</h2><div class="rows"><div><span>Charge cumulée</span><b class="num">${wk.w7}</b></div><div><span>Moyenne hebdomadaire du mois</span><b class="num">${wk.base}</b></div></div><p class="foot">100 équivaut à une heure à allure soutenue. Ces repères ne remplacent pas un avis médical : en cas de douleur, de fièvre ou de fatigue inhabituelle, repose-toi et consulte.</p>${acts.some(x => x.demo) ? DEMO : ''}`;
   },
   activites() {
@@ -261,6 +262,7 @@ const V = {
     const l = Coach.level(prof), cl = db.kind === 'claude';
     return `<div class="head"><h1>Profil</h1></div><section class="card"><p class="mut sm">Niveau estimé</p><p style="font-size:30px;font-weight:700;letter-spacing:-.02em">${l.n}</p>${lvl(l)}<p class="mut">${l.t}</p><div class="btns"><button class="btn sec" data-a="redo">Refaire le questionnaire</button></div></section>
     <h2>Apparence</h2><div class="rows"><button data-a="style"><span>Style de l’app</span><b>${STY[document.documentElement.dataset.style][0]} ${I(ICO.chev).replace('ic ', 'ic" style="display:inline;vertical-align:-4px')}</b></button></div>
+    <h2>Blessure</h2><div class="rows"><button data-t="reprise"><span>Reprise après blessure</span><b>${rep ? repOn() ? `Étape ${rep.i + 1} sur ${rep.st.length}` : 'Terminée' : ''} ${I(ICO.chev).replace('ic ', 'ic" style="display:inline;vertical-align:-4px')}</b></button></div>
     <h2>Repères cardiaques</h2><div class="rows"><div><span>Fréquence max${prof.fcmax ? '' : ' (estimée)'}</span><b class="num">${Coach.hrMax(prof)} bpm</b></div><div><span>Au repos${prof.fcrepos ? '' : ' (estimée)'}</span><b class="num">${Coach.hrRest(prof)} bpm</b></div></div>
     <h2>Montres et données</h2><div class="rows"><button data-a="garmin"><span>Synchronisation Garmin</span>${I(ICO.chev)}</button><button data-a="add"><span>Importer des fichiers</span>${I(ICO.chev)}</button><button data-a="backup" ${acts.length ? '' : 'disabled'}><span>Sauvegarder toutes mes activités</span>${I(ICO.down)}</button></div><p class="foot">${cl ? 'Tes activités sont enregistrées dans l’espace privé de cette page, lié à ton compte Claude.' : 'Tes activités restent sur cet appareil. Fais une sauvegarde de temps en temps : elle se restaure par « Importer des fichiers ».'}</p>`;
   },
@@ -279,7 +281,7 @@ function sRow(s, T, day = true) {
   return `<button class="act ses ${SP[s.sp] ? s.sp : 'rec'} ${s.race ? 'race' : ''}" data-s="${esc(s.id)}"><div class="th">${I(s.race ? PICO.flag : ICO[s.sp] && SP[s.sp] ? ICO[s.sp] : PICO.rec)}</div><div><span>${day ? cap(dstr(s.d, { weekday: 'long', day: 'numeric', month: 'short' })) : ''}${s.d === today() ? ', aujourd’hui' : ''}</span><b>${esc(s.n)}</b><span class="num">${s.race ? 'Jour de course' : sMeta(s)}${s.sp === 'rec' ? ', récupération active' : ''}</span></div><div class="r">${ok ? `<span class="done">${I(ICO.check)}<span class="vh">Faite</span></span>` : miss ? '<span>Passée</span>' : I(ICO.chev)}</div></button>`;
 }
 function nextSession() {
-  if (!plan || stop()) return ''; const T = Plan.track(plan, acts), s = allS().filter(x => x.d >= today() && !sDone(x, T)).sort((a, b) => a.d < b.d ? -1 : 1)[0];
+  if (!plan || stop()) return ''; const T = Plan.track(plan, acts), s = allS().filter(x => x.d >= today() && !sDone(x, T) && !(repOn() && x.sp === 'run')).sort((a, b) => a.d < b.d ? -1 : 1)[0];
   return s ? `<h2>Prochaine séance du plan</h2><div class="list">${sRow(s, T)}</div>` : '';
 }
 // Séance exigeante prévue alors que la récupération n'est pas finie ce jour-là
@@ -291,7 +293,7 @@ function tired(s) {
 V.plan = () => {
   const head = t => `<div class="head"><div><h1>Plan</h1>${t ? `<p class="mut">${t}</p>` : ''}</div></div>`;
   if (stop()) return `${head('')}${Coach.warnings(prof).map(warn).join('')}<p class="foot">Le plan reprendra après l’avis de ton médecin, une fois le questionnaire mis à jour dans ton profil.</p>`;
-  if (!plan) return `${head('')}<div class="card" style="text-align:center;padding:30px 20px"><div style="color:var(--blue)">${I(PICO.flag).replace('ic ', 'ic " style="width:60px;height:60px')}</div><h2 style="margin:14px 0 6px">Prépare ta prochaine course</h2><p class="mut">Donne la date et les caractéristiques de ta course. Allure construit tes semaines selon ton niveau : 3 entraînements au maximum et 2 séances de récupération active.</p><div class="btns"><button class="btn" data-a="planform">Créer mon plan</button></div></div>${placeCard()}`;
+  if (!plan) return `${head('')}<div class="card" style="text-align:center;padding:30px 20px"><div style="color:var(--blue)">${I(PICO.flag).replace('ic ', 'ic " style="width:60px;height:60px')}</div><h2 style="margin:14px 0 6px">Prépare ta prochaine course</h2><p class="mut">Donne la date et les caractéristiques de ta course. Allure construit tes semaines selon ton niveau : 3 entraînements au maximum et 2 séances de récupération active.</p><div class="btns"><button class="btn" data-a="planform">Créer mon plan</button></div></div>${rep ? `<h2>Ma reprise</h2>${repCard()}` : repEntry()}${placeCard()}`;
   const c = plan.c, T = Plan.track(plan, acts), left = Plan.diff(today(), c.date), W = plan.w, cw = W.findIndex(w => today() >= w.d && today() <= Plan.add(w.d, 6));
   if (wkPlan == null || !W[wkPlan]) wkPlan = cw >= 0 ? cw : today() < W[0].d ? 0 : W.length - 1;
   const w = W[wkPlan], vol = x => x.s.filter(s => s.sp !== 'rec' && !s.race).reduce((q, s) => q + s.m, 0), mx = Math.max(1, ...W.map(vol)), tr = w.s.filter(s => s.sp !== 'rec' && !s.race), past = allS().filter(s => s.d <= today()), ok = past.filter(s => sDone(s, T)).length;
@@ -299,16 +301,16 @@ V.plan = () => {
   return `${head(esc(c.nom))}<section class="card"><div class="race"><div><p class="big num">${left > 0 ? `J-${left}` : left === 0 ? 'C’est le jour J' : 'Course passée'}</p><p class="mut">${cap(dstr(c.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</p></div></div>
   <dl class="stats" style="margin-top:16px;grid-template-columns:repeat(2,minmax(0,1fr))"><div><dt>${Plan.TYPES[c.type].n}</dt><dd class="num" style="font-size:21px">${c.type === 'tri' ? `${n1(c.km)} + ${n1(c.kmV)} + ${n1(c.kmC)}` : c.type === 'nage' ? `${n1(c.km * 1000, 0)} <small>m</small>` : n1(c.km)}${c.type === 'nage' ? '' : ' <small>km</small>'}${c.asc ? ` <small>+${n1(c.asc, 0)} m</small>` : ''}</dd></div><div><dt>${c.but ? 'Objectif' : 'Temps estimé'}</dt><dd class="num" style="font-size:21px">${Plan.hm(c.but || plan.pred)}</dd></div></dl>
   <div class="bars pl" style="grid-template-columns:repeat(${W.length},minmax(0,1fr));gap:${W.length > 20 ? 2 : 4}px">${W.map((x, i) => `<button data-pw="${i}" class="${x.ph}" aria-pressed="${i === wkPlan}" aria-label="Semaine du ${dstr(x.d, { day: 'numeric', month: 'long' })}, ${Plan.PHASES[x.ph]}, ${Plan.hm(vol(x) * 60)}"><i style="height:${Math.max(6, vol(x) / mx * 92)}%"></i><em ${i === cw ? 'class="cw"' : ''}></em></button>`).join('')}</div><div class="key">${[...new Set(W.map(x => x.ph))].map(k => `<span class="${k}"><i></i>${Plan.PHASES[k]}</span>`).join('')}</div></section>
-  ${plan.warn.map(t => warn({ t })).join('')}
+  ${repOn() ? `${warn({ t: 'Reprise en cours : laisse de côté les séances de course de ce plan et suis tes étapes. Garde le vélo, la natation et le renforcement qui ne font pas mal.' })}<h2>Ma reprise</h2>${repCard()}` : rep ? repCard() : ''}${plan.warn.map(t => warn({ t })).join('')}
   <div class="wnav"><button data-pw="${wkPlan - 1}" ${wkPlan ? '' : 'disabled'} aria-label="Semaine précédente">${I(ICO.back)}</button><div><h2>${wkPlan === cw ? 'Cette semaine' : `Semaine du ${dstr(w.d, { day: 'numeric', month: 'short' })}`}</h2><p class="mut sm">${Plan.PHASES[w.ph]}${w.light ? ', semaine allégée' : ''}${tr.length ? `, ${Plan.hm(vol(w) * 60)} d’entraînement` : ''}</p></div><button data-pw="${wkPlan + 1}" ${wkPlan < W.length - 1 ? '' : 'disabled'} aria-label="Semaine suivante">${I(ICO.chev)}</button></div>
   ${al ? warn({ t: `Ta récupération ne sera pas finie pour « ${al[0].n} » (${dstr(al[0].d, { weekday: 'long' })}). Ouvre la séance pour la décaler ou l’alléger.` }) : ''}
   ${w.s.length ? `<div class="list">${w.s.map(s => sRow(s, T)).join('')}</div>` : '<p class="card mut">Plus rien de prévu cette semaine. Le plan commence lundi.</p>'}
-  ${placeCard()}${past.length ? `<h2>Suivi</h2><p class="foot" style="margin-top:0">${ok} séance${ok > 1 ? 's' : ''} faite${ok > 1 ? 's' : ''} sur ${past.length} prévue${past.length > 1 ? 's' : ''} à ce jour.</p>` : ''}
+  ${rep ? '' : repEntry()}${placeCard()}${past.length ? `<h2>Suivi</h2><p class="foot" style="margin-top:0">${ok} séance${ok > 1 ? 's' : ''} faite${ok > 1 ? 's' : ''} sur ${past.length} prévue${past.length > 1 ? 's' : ''} à ce jour.</p>` : ''}
   <div class="btns"><button class="btn sec" data-a="planics">Ajouter à mon calendrier</button><button class="btn sec" data-a="planform">Modifier la course ou mes jours</button><button class="btn danger" data-a="plandel">Supprimer le plan</button></div><p class="foot">Les séances se cochent seules quand tu importes l’activité. Ce plan donne des repères : en cas de douleur ou de fatigue inhabituelle, repose-toi et consulte.</p>`;
 };
 function sesSheet(id) {
   const s = findS(id); if (!s) return; const T = Plan.track(plan, acts), a = T.get(s.id), ok = sDone(s, T), e = s.x && Plan.EX[s.x], w = tired(s), hr = (s.e >= 6 || s.L) && !s.race;
-  sheet(s.n, `<p class="mut">${cap(dstr(s.d, { weekday: 'long', day: 'numeric', month: 'long' }))}, ${sMeta(s)}${s.e ? `, effort ${s.e} sur 10` : ''}</p>${w ? warn({ t: `D’après ta dernière séance, tu seras prêt pour un effort intense ${when(w.end)}. Décale cette séance ou fais-la en version facile.` }) : ''}
+  sheet(s.n, `<p class="mut">${cap(dstr(s.d, { weekday: 'long', day: 'numeric', month: 'long' }))}, ${sMeta(s)}${s.e ? `, effort ${s.e} sur 10` : ''}</p>${w ? warn({ t: `D’après ta dernière séance, tu seras prêt pour un effort intense ${when(w.end)}. Décale cette séance ou fais-la en version facile.` }) : ''}${repOn() && s.sp === 'run' ? warn({ t: 'Tu es en reprise après blessure : suis plutôt ton étape du jour.' }) : ''}
   ${e ? `<p style="margin:14px 0">${e.t}</p><ul class="card adv">${e.x.map(x => `<li><h3>${x[0]}</h3><small>${x[1]}</small><p>${x[2]}</p></li>`).join('')}</ul>` : `<ul class="card adv" style="margin-top:14px">${(s.st || []).map(x => `<li><small>${esc(x[0])}</small><p style="color:var(--ink);font-size:16px">${esc(x[1])}</p></li>`).join('')}</ul>`}
   ${s.route ? `<h2>Parcours choisi</h2><div class="rows"><button data-a="rshow" data-id="${esc(s.id)}"><span>${esc(s.route.n)}</span><b class="num">${n1(s.route.T / 1000)} km, +${n1(s.route.U, 0)} m</b></button></div>` : ''}
   ${a ? `<h2>Activité liée</h2><div class="list">${row(a)}</div>` : ''}<div class="btns"><button class="btn ${ok ? 'sec' : ''}" data-sd="${esc(s.id)}">${ok ? 'Marquer comme non faite' : 'Marquer comme faite'}</button>${['run', 'bike'].includes(s.sp) && !s.race && !ok && penteOf(s) ? `<button class="btn sec" data-a="hfind" data-id="${esc(s.id)}">Choisir une côte, environ ${penteOf(s)} %</button>` : ''}${['run', 'bike'].includes(s.sp) && !s.race && !ok ? `<button class="btn sec" data-a="rfind" data-id="${esc(s.id)}">${s.route ? 'Trouver un autre parcours' : 'Trouver un parcours'}</button>` : ''}${hr && !ok && s.d >= today() ? `<button class="btn sec" data-se="${esc(s.id)}">Passer en version facile</button>` : ''}</div>${s.race || ok ? '' : `<div class="q"><label for="sm">Déplacer la séance</label><input type="date" id="sm" data-sm="${esc(s.id)}" value="${s.d}" min="${today()}" max="${Plan.add(plan.w.at(-1).d, 6)}"></div>`}`);
@@ -348,6 +350,105 @@ function planForm() {
     try { await replan(q); } catch (x) { return fail(x); } closeSheet(); go('plan');
   };
 }
+
+/* ---------- reprise après blessure ---------- */
+const RU = { lcc: 'https://lacliniqueducoureur.com/pages/programmes-de-retour-de-blessure-a-telecharger/' };
+const saveRep = () => db.set('meta', 'reprise', rep), repOn = () => !!rep && rep.i < rep.st.length, repWait = () => rep && rep.log.length && !rep.log.at(-1).v ? rep.log.at(-1) : null;
+const repDay = () => rep.next && rep.next > today() ? rep.next : today(), repWhen = d => d === today() ? 'Aujourd’hui' : d === Plan.add(today(), 1) ? 'Demain' : cap(dstr(d, { weekday: 'long', day: 'numeric', month: 'long' }));
+const weeks = () => Math.max(1, Math.round((rep.st.length - rep.i) / rep.c.freq));
+function repCard(full) { // carte d'état : préparation, bilan du matin à donner, ou prochaine étape
+  if (!rep) return ''; const e = repWait(), s = rep.st[rep.i], l = rep.log.at(-1);
+  if (!rep.pret && !e) return `${l && l.doc ? warn({ s: 1, t: 'Ta blessure réagit mal à la reprise. Fais le point avec ton médecin ou ton kiné avant de recourir.' }) : ''}<section class="card"><p class="mut sm">Reprise après blessure</p><h2 style="margin:4px 0 6px">${l && l.doc ? 'Course en pause' : 'Pas encore prêt à courir'}</h2><p class="mut">Continue le renforcement et un sport sans impact, si c’est indolore. ${l && l.doc ? `Refais le test avant de recourir, pas avant ${repWhen(repDay()).toLowerCase()}.` : 'Refais le test dans deux ou trois jours.'}</p><div class="btns"><button class="btn" data-a="reptest">Refaire le test</button>${full ? '' : '<button class="btn sec" data-t="reprise">Voir ma reprise</button>'}</div></section>`;
+  if (!s) return `<section class="card"><p class="mut sm">Reprise après blessure</p><h2 style="margin:4px 0 6px">Reprise terminée</h2><p class="mut">Tu cours ${rep.c.cible} min et tu as retrouvé l’allure et les côtes. Augmente ensuite ton volume d’environ 10 % par semaine au plus.</p><div class="btns"><button class="btn" data-a="${plan ? 'repplan' : 'planform'}">${plan ? 'Recalculer mon plan' : 'Créer mon plan d’entraînement'}</button><button class="btn sec" data-a="repdel">Fermer la reprise</button></div></section>`;
+  if (e) { const early = e.j >= today(); return `<section class="card"><p class="mut sm">${title0(e.i)}, ${e.j === today() ? 'faite aujourd’hui' : `le ${dstr(e.j, { weekday: 'long', day: 'numeric' })}`}</p><h2 style="margin:4px 0 6px">${early ? 'Verdict demain matin' : 'Comment ça va depuis la séance ?'}</h2><p class="mut">${early ? 'C’est la réaction du lendemain qui décide de la suite. Reviens demain, après tes premiers pas.' : 'Pense à tes premiers pas ce matin, comparés à ton état avant la séance.'}</p>${early ? (full ? '' : '<div class="btns"><button class="btn sec" data-t="reprise">Voir ma reprise</button></div>') : `<div class="opts" style="margin-top:14px;background:var(--fill)">${['Comme avant, ou mieux', 'Un peu plus douloureux ou raide', 'Nettement plus douloureux ou raide'].map((t, i) => `<button data-rm="${i}">${t}${I(ICO.chev)}</button>`).join('')}</div>`}</section>`; }
+  const d = repDay(), j = l && l.v ? Reprise.TXT[l.v] : null;
+  return `<section class="card run"><p class="mut sm">${repWhen(d)}, étape ${rep.i + 1} sur ${rep.st.length}</p><h2 style="margin:4px 0 4px;font-size:26px">${esc(Reprise.title(s))}</h2><p class="mut">${esc(Reprise.sub(s))}${s.k === 'mc' || s.k === 'c' ? `. ${Reprise.total(s)} min en tout, avec 5 min de marche avant et après.` : ''}</p><div class="pbar" role="img" aria-label="${rep.i} étapes faites sur ${rep.st.length}"><i style="width:${rep.i / rep.st.length * 100}%"></i></div>${j && full ? `<p class="sm" style="margin-top:12px"><b>${j[0]}.</b> ${j[1]}</p>` : ''}<div class="btns">${d > today() ? '' : '<button class="btn" data-a="repgo">Lancer la séance guidée</button>'}${s.g && !inClaude() ? '<button class="btn sec" data-a="rephill">Choisir une côte</button>' : ''}<button class="btn sec" data-a="replog">Je l’ai faite, noter la douleur</button>${full ? '' : '<button class="btn sec" data-t="reprise">Voir ma reprise</button>'}${full && l && l.skip ? '<button class="btn sec" data-a="repskip">Très facile : sauter une étape</button>' : ''}</div></section>`;
+}
+const title0 = i => rep.st[i] ? esc(Reprise.title(rep.st[i])) : 'Séance';
+const repEntry = () => rep ? '' : `<h2>Après une blessure</h2><div class="rows"><button data-a="repform"><span>Reprendre la course en douceur<br><span class="mut sm">Marche et course, guidées par ta douleur</span></span>${I(ICO.chev)}</button></div>`;
+V.reprise = () => {
+  const bar = `<div class="bar"><button data-t="plan">${I(ICO.back)}Plan</button></div>`, head = `${bar}<div class="head"><div><h1>Reprise</h1>${rep ? `<p class="mut">${Reprise.ZONES[rep.c.zone].n}, progression ${rep.own ? 'personnelle' : Reprise.LV[rep.lv].n.toLowerCase()}</p>` : ''}</div></div>`;
+  if (stop()) return head + Coach.warnings(prof).map(warn).join('');
+  if (!rep) return `${head}<section class="card"><h2 style="margin:0 0 6px">Recourir sans rechuter</h2><p class="mut">Tu alternes marche et course, puis tu cours un peu plus à chaque étape. Ta douleur pendant la séance et le lendemain matin décide si tu avances, répètes ou recules.</p><div class="btns"><button class="btn" data-a="repform">Commencer</button></div></section>${repSrc()}`;
+  const Z = Reprise.ZONES[rep.c.zone], S = rep.st, P = []; S.forEach((s, i) => { const t = Reprise.STAGE[s.k]; P.length && P.at(-1).t === t ? P.at(-1).L.push(i) : P.push({ t, L: [i] }); });
+  const cross = [(prof.sports || []).includes('bike') && 'vélo souple', (prof.sports || []).includes('swim') && 'natation', 'course dans l’eau'].filter(Boolean);
+  return `${head}${repCard(true)}
+  <h2>Les règles</h2><ul class="card adv"><li><h3>${rep.c.kind === 'os' ? 'Aucune douleur sur l’os' : '2 sur 10 au maximum'}</h3><p>${rep.c.kind === 'os' ? 'Après une fracture de fatigue, arrête-toi dès que la zone fait mal.' : 'Une gêne légère est acceptable. À 3, répète l’étape. À 4 ou plus, arrête-toi et recule.'}</p></li><li><h3>Le lendemain matin compte autant</h3><p>Plus de douleur, de raideur ou de gonflement qu’avant la séance : c’était trop.</p></li><li><h3>Peu, mais souvent</h3><p>${rep.c.freq} séances courtes par semaine${rep.c.freq < 5 || rep.c.kind === 'os' ? ', avec un jour entre deux' : ''}. Cours sur le plat, à une allure où tu peux parler.</p></li><li><h3>${Z.n}</h3><p>${Z.t}</p></li></ul>
+  <h2>Renforcement</h2><ul class="card adv">${Z.x.map(k => Reprise.X[k]).map(x => `<li><h3>${x[0]}</h3><small>${x[1]}</small><p>${x[2]}</p></li>`).join('')}</ul><p class="foot">2 ou 3 fois par semaine, à 2 sur 10 de douleur au maximum${rep.c.kind === 'os' || rep.c.kind === 'chir' ? ', avec l’accord de ton kiné' : ''}. Les autres jours : ${cross.join(', ').replace(/, ([^,]*)$/, ' ou $1')}, 20 à 40 min si c’est indolore.</p>
+  <h2>Les étapes</h2>${P.map((g, n) => `<details ${g.L.includes(rep.i) ? 'open' : ''}><summary>${g.L.at(-1) < rep.i ? `<span style="color:var(--ok);display:grid">${I(ICO.check)}</span>` : ''}<span>${g.t}<br><span class="mut sm" style="font-weight:400">${g.L.length} étape${g.L.length > 1 ? 's' : ''}</span></span>${I(ICO.chev)}</summary><ol class="rst" start="${g.L[0] + 1}">${g.L.map(i => `<li ${i === rep.i ? 'class="now" aria-current="step"' : i < rep.i ? 'class="mut"' : ''}>${esc(Reprise.title(S[i]))}<span class="mut sm">${S[i].k === 'mc' ? ', ' + esc(Reprise.sub(S[i])).replace(' entre chaque', '') : ''}</span></li>`).join('')}</ol></details>`).join('')}<p class="foot">${repOn() ? `Encore environ ${weeks()} semaine${weeks() > 1 ? 's' : ''} si tout se passe bien. ` : ''}Compte plus long si tu dois répéter des étapes.</p>
+  ${rep.log.length ? `<h2>Mes séances</h2><div class="rows">${rep.log.slice(-12).reverse().map(e => `<div><span>${title0(e.i)}<br><span class="mut sm">${cap(dstr(e.j, { weekday: 'short', day: 'numeric', month: 'short' }))}${e.v ? `, ${Reprise.TXT[e.v][0].toLowerCase()}` : ''}</span></span><b class="num">${e.d}/10</b></div>`).join('')}</div>` : ''}
+  ${repSrc()}<div class="btns"><button class="btn sec" data-a="repform">Modifier ma reprise</button><button class="btn danger" data-a="repdel">Arrêter la reprise</button></div>`;
+};
+const repSrc = () => `<h2>Sources</h2><div class="rows"><a href="${RU.lcc}" target="_blank" rel="noopener"><span>La Clinique Du Coureur<br><span class="mut sm">Programmes officiels de retour de blessure</span></span></a><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC7740062/" target="_blank" rel="noopener"><span>Esculier, Maggs et Dubois, 2020<br><span class="mut sm">Douleur du genou : 2 sur 10 au maximum</span></span></a><a href="https://link.springer.com/article/10.1007/s40279-024-02051-y" target="_blank" rel="noopener"><span>George et coll., 2024<br><span class="mut sm">Critères de reprise après une fracture de fatigue</span></span></a></div><p class="foot">Les étapes sont calculées par Allure. Ce n’est pas un programme de La Clinique Du Coureur, et l’app n’est pas liée à elle. Ces repères ne remplacent pas un diagnostic : si tu as un kiné ou un médecin, ses consignes passent avant.</p>`;
+let rq = null;
+const rOpts = (k, L, multi) => `<div class="opts" role="${multi ? 'group' : 'radiogroup'}">${L.map(([v, t, s]) => `<button type="button" role="${multi ? 'checkbox' : 'radio'}" aria-checked="${multi ? rq[k].includes(v) : rq[k] === v}" data-rk="${k}" data-rv="${v}"><span>${t}${s ? `<br><span class="mut sm" style="font-weight:400">${s}</span>` : ''}</span>${I(ICO.check)}</button>`).join('')}</div>`;
+function repForm() {
+  const c = rep ? rep.c : {}; rq = { zone: c.zone, kind: c.kind, arret: c.arret, cible: c.cible || 45, freq: c.freq || 4, prog: rep && rep.own ? 'own' : 'app', flags: [], ready: [], own: rep && rep.own ? rep.st.slice(0, rep.p1) : null }; repStep(0);
+}
+function repStep(n) {
+  rq.n = n; const R = Reprise, H = t => `<p class="mut">${t}</p>`, q = (t, h) => `<div class="q"><p>${t}</p>${h}</div>`, nx = t => `<div class="btns ${n ? 'two' : ''}">${n ? '<button class="btn sec" data-a="repback">Retour</button>' : ''}<button class="btn" data-a="repnext">${t}</button></div>`, chips = (k, L) => `<div class="chips2">${L.map(([v, t]) => `<button type="button" class="chip" data-rk="${k}" data-rv="${v}" aria-pressed="${rq[k] === v}">${t}</button>`).join('')}</div>`;
+  const S = [
+    () => ['Ta blessure', q('Où as-tu mal ?', chips('zone', Object.entries(R.ZONES).map(([k, z]) => [k, z.n]))) + q('Quel type de blessure ?', rOpts('kind', Object.entries(R.KINDS).map(([k, x]) => [k, x.n, x.s]))) + q('Depuis quand ne cours-tu plus ?', chips('arret', R.ARRET.map((t, i) => [i, t]))) + nx('Continuer')],
+    () => ['Signes à vérifier', H('As-tu un de ces signes en ce moment ?') + `<div style="margin-top:14px">${rOpts('flags', R.FLAGS, true)}</div>` + nx('Continuer')],
+    () => ['Es-tu prêt à courir ?', H('Coche ce qui est vrai aujourd’hui. Arrête un test dès qu’il fait mal.') + `<div style="margin-top:14px">${rOpts('ready', R.READY(rq.kind), true)}</div>` + nx(rq.test ? 'Valider' : 'Continuer')],
+    () => ['Ton programme', q('Ta sortie habituelle avant la blessure', chips('cible', [[30, '30 min'], [45, '45 min'], [60, '1 h'], [75, '1 h 15 ou plus']])) + q('Séances par semaine', chips('freq', [[3, '3'], [4, '4'], [5, '5']])) + `<p class="foot" style="margin:8px 4px 0">La Clinique Du Coureur conseille 4 à 6 séances courtes. Garde 3 si tu débutes ou si la zone est sensible.</p>` + q('Programme de marche et course', rOpts('prog', [['app', 'Calculé par Allure', `Progression ${R.LV[R.level(rq)].n.toLowerCase()}, selon ta blessure`], ['own', 'Coller un programme', 'Le PDF de La Clinique Du Coureur ou celui de ton kiné']])) + nx(rq.prog === 'own' ? 'Continuer' : rep ? 'Enregistrer' : 'Créer ma reprise')],
+    () => ['Coller un programme', `<p class="mut">Les tableaux de La Clinique Du Coureur sont sous droits réservés : Allure ne les contient pas. Tu peux y mettre ton exemplaire, il reste sur cet appareil.</p><ol class="rst" style="margin:12px 0 0"><li><a class="link" href="${RU.lcc}" target="_blank" rel="noopener">Ouvre la page officielle</a> et télécharge le PDF.</li><li>Copie les lignes d’un programme.</li><li>Colle-les ici, ou écris une étape par ligne.</li></ol><div class="q"><label for="r-own">Étapes</label><textarea id="r-own" rows="6" maxlength="20000" placeholder="6x (3'C / 2'M)&#10;25' continues">${rq.txt ? esc(rq.txt) : ''}</textarea></div><p class="foot">C : course, M : marche. Le nombre est en minutes.</p><div id="r-prev" aria-live="polite"></div>${nx(rep ? 'Enregistrer' : 'Créer ma reprise')}`],
+  ];
+  const [t, h] = S[n](); sheet(t, h); $('.sh').scrollTop = 0;
+  if (n === 4) { const T = $('#r-own'); if (!rq.txt && rq.own) T.value = rq.own.map(s => s.k === 'mc' ? `${s.n}x (${String(s.r).replace('.', ',')}'C / ${String(s.w).replace('.', ',')}'M)` : `${s.m}' continues`).join('\n'); T.oninput = () => { rq.txt = T.value; rq.own = R.parse(T.value); repPrev(); }; if (T.value && !rq.own) rq.own = R.parse(T.value); repPrev(); }
+}
+function repPrev() { const L = rq.own || [], e = $('#r-prev'); if (!e) return; e.innerHTML = !L.length ? ($('#r-own').value.trim() ? '<p class="foot">Aucune étape reconnue pour l’instant.</p>' : '') : `<h2>${L.length} étape${L.length > 1 ? 's' : ''} lue${L.length > 1 ? 's' : ''}</h2>${Reprise.mixed(L) ? `${warn({ t: 'L’ordre semble mélangé, ce qui arrive en copiant un tableau. Vérifie la liste avec ton PDF, ou range-la de la plus facile à la plus longue.' })}<div class="btns"><button class="btn sec" data-a="repsort">Ranger les étapes</button></div>` : ''}<ol class="rst card" style="margin-top:12px;padding-left:44px">${L.map(s => `<li>${Reprise.title(s)}${s.k === 'mc' ? `<span class="mut sm">, ${Reprise.sub(s).replace(' entre chaque', '')}</span>` : ''}</li>`).join('')}</ol>`; }
+function repStopSheet() {
+  const m = rq.flags.includes('mollet'); sheet('Consulte avant de courir', `${warn({ s: 1, t: m ? 'Un mollet gonflé, chaud et douloureux peut être une phlébite : consulte aujourd’hui. Si tu es essoufflé ou si tu as mal à la poitrine, appelle le 15 ou le 112.' : 'Ce signe demande un avis médical avant toute reprise de la course.' })}<p class="mut" style="margin-top:14px">Un médecin ou un kiné confirmera le diagnostic et te dira quand recommencer. ${rep ? 'Ta reprise est en pause : refais le test ensuite.' : 'Reviens créer ta reprise ensuite.'}</p><div class="btns"><button class="btn" data-a="close">J’ai compris</button></div>`);
+}
+async function repNext() {
+  const R = Reprise, n = rq.n;
+  if (n === 0) { if (!rq.zone) return toast('Choisis la zone douloureuse'); if (!rq.kind) return toast('Choisis le type de blessure'); if (rq.arret == null) return toast('Indique depuis quand tu ne cours plus'); rq.ready = []; return repStep(1); }
+  if (n === 1) { if (!rq.flags.length) return toast('Coche un signe, ou « Rien de tout cela »'); if (!rq.flags.includes('rien')) { if (rq.test && rep.pret) { const o = { ...rep }; rep.pret = false; try { await saveRep(); } catch (e) { rep = o; return fail(e); } render(); } return repStopSheet(); } return repStep(2); }
+  const pret = R.READY(rq.kind).every(([k]) => rq.ready.includes(k));
+  if (n === 2) { if (!rq.test) return repStep(3); const o = { ...rep }; rep.pret = pret; try { await saveRep(); } catch (e) { rep = o; return fail(e); } closeSheet(); go('reprise'); return toast(pret ? 'Tu peux commencer, en douceur' : 'Pas encore : réessaie dans deux ou trois jours'); }
+  if (n === 3 && rq.prog === 'own') return repStep(4);
+  if (n === 4 && !(rq.own || []).length) return toast('Colle ou écris au moins une étape');
+  if (n === 3 && rep && !rep.own && ['zone', 'kind', 'arret', 'cible'].every(k => rep.c[k] === rq[k])) { const o = structuredClone(rep); rep.c.freq = rq.freq; rep.pret = pret; try { await saveRep(); } catch (e) { rep = o; return fail(e); } closeSheet(); go('reprise'); return toast('Reprise mise à jour'); }
+  const old = rep; rep = { ...R.build({ zone: rq.zone, kind: rq.kind, arret: rq.arret, cible: rq.cible, freq: rq.freq }, n === 4 ? rq.own : null), pret };
+  try { await saveRep(); } catch (e) { rep = old; return fail(e); } closeSheet(); go('reprise'); if (old && old.log.length) toast('Nouvelle reprise créée', 'Annuler', async () => { rep = old; try { await saveRep(); } catch (e) { fail(e); } render(); });
+}
+function repLog(note) {
+  rq = { d: null, boite: null, j: today() }; const s = rep.st[rep.i]; if (!s) return;
+  sheet('Après la séance', `<p class="mut">${esc(Reprise.title(s))}${note ? `. ${note}` : ''}</p><div class="q"><p id="rd">Douleur la plus forte pendant la séance</p><div class="rpe" role="group" aria-labelledby="rd" style="grid-template-columns:repeat(11,minmax(0,1fr));margin-top:0">${[...Array(11).keys()].map(i => `<button type="button" data-rd="${i}" aria-pressed="false">${i}</button>`).join('')}</div><p class="foot" style="margin:6px 4px 0">0 : aucune douleur. 10 : la pire imaginable.</p></div><div class="q"><p>As-tu boité, ou la zone a-t-elle gonflé ?</p>${rOpts('boite', [[0, 'Non'], [1, 'Oui']])}</div><div class="q"><label for="r-j">Date</label><input type="date" id="r-j" value="${today()}" max="${today()}" min="${rep.log.length ? Plan.add(rep.log.at(-1).j, 1) : Plan.add(today(), -14)}"></div><div class="btns"><button class="btn" data-a="repsave">Enregistrer</button></div>`);
+}
+async function repSave() {
+  const j = $('#r-j').value, l = rep.log.at(-1); if (rq.d == null) return toast('Note ta douleur, de 0 à 10'); if (rq.boite == null) return toast('Réponds à la question sur la boiterie');
+  if (!/^\d{4}-\d\d-\d\d$/.test(j) || j > today() || l && j <= l.j) return toast(l && l.j === j ? 'Une séance est déjà notée ce jour-là' : 'Vérifie la date');
+  const o = structuredClone(rep), e = { i: rep.i, d: rq.d, boite: rq.boite === 1, j }; rep.log.push(e); rep.log = rep.log.slice(-200); delete rep.next; if (e.boite || e.d >= 6) { e.am = 0; repApply(e); }
+  try { await saveRep(); } catch (x) { rep = o; return fail(x); } closeSheet(); go('reprise'); e.v ? repVerdict(e) : toast(j === today() ? 'Noté. Le verdict vient demain matin' : 'Noté. Dis-nous comment ça va depuis');
+}
+function repApply(e) { const z = Reprise.judge(rep, e); e.v = z.v; e.doc = z.doc; e.skip = z.skip; rep.i = Math.min(rep.st.length, z.to); rep.next = Plan.add(e.j, z.rest); if (z.doc) rep.pret = false; }
+async function repMorning(k) { const o = structuredClone(rep), e = repWait(); if (!e) return; e.am = k; repApply(e); try { await saveRep(); } catch (x) { rep = o; return fail(x); } render(); scrollTo(0, 0); repVerdict(e); }
+function repVerdict(e) {
+  const t = Reprise.TXT[e.v], s = rep.st[rep.i], first = e.i === 0 && rep.i === 0 && e.v !== 'ok' && e.v !== 'meme';
+  sheet(t[0], `<p>${first ? 'Garde quelques jours de marche et de renforcement avant de refaire la première étape.' : t[1]}</p>${e.doc ? warn({ s: 1, t: 'Fais le point avec ton médecin ou ton kiné avant de recourir.' }) : ''}${s ? `<div class="rows" style="margin-top:14px"><div><span>Prochaine étape</span><b>${esc(Reprise.title(s))}</b></div><div><span>Pas avant</span><b>${repWhen(repDay())}</b></div></div>` : '<p class="mut" style="margin-top:10px">C’était la dernière étape. Bravo.</p>'}<div class="btns"><button class="btn" data-a="close">OK</button></div>`);
+}
+// Minuteur : calé sur l'horloge, il reste juste même si l'écran s'est éteint
+let tm = null;
+function timer() {
+  const s = rep.st[rep.i], S = Reprise.segs(s); let z = 0; const E = S.map(x => z += x[1]); tm = { S, E, at: Date.now(), off: 0, run: true, k: -1, n: 0, beep: 0 };
+  try { tm.ac = new (window.AudioContext || window.webkitAudioContext)(); tm.ac.resume(); } catch (e) { /* sans son */ }
+  sheet(Reprise.title(s), `<div class="tmr" id="tmr"><p class="mut" id="t-l"></p><p class="big2 num" id="t-v"></p><p class="tk" id="t-k" aria-live="assertive"></p><div class="pbar"><i id="t-b"></i></div><p class="mut sm num" id="t-n"></p></div><div class="btns two"><button class="btn" data-a="tpause" id="t-p">Pause</button><button class="btn sec" data-a="tskip">Passer</button></div><div class="btns"><button class="btn danger" data-a="tstop">Terminer</button></div><p class="foot">${esc(s.t ? s.t + ' ' : '')}Garde l’écran allumé pour entendre les signaux. Arrête-toi si la douleur ${rep.c.kind === 'os' ? 'apparaît sur l’os' : 'dépasse 3 sur 10'}.</p>`, true);
+  wake(); tm.iv = setInterval(tick, 250); tick();
+}
+const wake = () => { if (navigator.wakeLock && tm && document.visibilityState === 'visible') navigator.wakeLock.request('screen').then(w => { if (tm) tm.wl = w; else w.release(); }).catch(() => {}); };
+const tNow = () => (tm.off + (tm.run ? Date.now() - tm.at : 0)) / 1000;
+function bip(f, d, w = 0) { const c = tm && tm.ac; if (!c) return; try { const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + w; o.frequency.value = f; g.gain.setValueAtTime(.35, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g).connect(c.destination); o.start(t); o.stop(t + d); } catch (e) { /* sans son */ } }
+function tick() {
+  if (!tm) return; const t = tNow(), { S, E } = tm, k = E.findIndex(e => t < e); if (k < 0) return timerEnd(true);
+  const left = Math.ceil(E[k] - t), r = S[k][0] === 'r';
+  if (k !== tm.k) { const f = tm.k < 0; tm.k = k; tm.beep = 0; $('#tmr').className = 'tmr ' + (r ? 'r' : 'w'); $('#t-k').textContent = r ? 'Cours' : 'Marche'; $('#t-l').textContent = S[k][2]; const x = S[k + 1]; $('#t-n').textContent = x ? `Ensuite : ${x[0] === 'r' ? 'course' : 'marche'}, ${mmss(x[1])}` : 'Dernière partie'; if (!f) { bip(r ? 1050 : 620, .5); if (navigator.vibrate) navigator.vibrate(r ? [200, 100, 200] : 400); } }
+  if (tm.run && left <= 3 && tm.beep !== left) { tm.beep = left; bip(820, .12); }
+  $('#t-v').textContent = mmss(left); $('#t-b').style.width = t / E.at(-1) * 100 + '%';
+}
+function timerOff() { if (!tm) return; clearInterval(tm.iv); if (tm.wl) tm.wl.release().catch(() => {}); if (tm.ac) { const c = tm.ac; setTimeout(() => c.close().catch(() => {}), 900); } tm = null; }
+function timerEnd(full) { if (full) { bip(1050, .25); bip(1050, .25, .35); bip(1300, .6, .7); } const ran = full || tm.k >= 1; timerOff(); closeSheet(); if (ran) repLog(full ? '' : 'Séance écourtée : note la douleur qui t’a arrêté, s’il y en a eu une'); }
 
 /* ---------- choisir une côte selon sa pente ---------- */
 const GTXT = { 3: 'Montées longues en endurance ou à allure course. Effort 4 à 6 sur 10.', 5: 'Côtes longues de 2 à 5 min, effort soutenu. 6 à 7 sur 10.', 8: 'Côtes courtes de 45 s à 1 min 30, effort fort. 7 à 8 sur 10.', 10: 'Puissance : 20 à 45 s, effort très fort. 8 à 9 sur 10.', 12: 'Marche rapide en trail, ou sprints de 10 à 15 s.' };
@@ -596,7 +697,12 @@ async function demo() {
 
 /* ---------- actions ---------- */
 const A = {
-  close: closeSheet, add: addSheet, planform: planForm, place: placeSheet, hfree: () => hills({ sp: 'run' }), hfind: d => hills({ sp: findS(d.id).sp, s: d.id }), hlist: hillList,
+  close: closeSheet, repform: repForm, repback: () => repStep(rq.n - 1), repnext: repNext, replog: () => repLog(), repsave: repSave, repgo: timer, rephill: () => hills({ sp: 'run', g: rep.st[rep.i].g }),
+  reptest() { rq = { ...rep.c, flags: [], ready: [], test: 1 }; repStep(1); }, repsort() { rq.own = Reprise.sort(rq.own); repPrev(); }, async repplan() { try { await replan({ ...plan.c }); } catch (e) { return fail(e); } go('plan'); toast('Plan recalculé à partir d’aujourd’hui'); },
+  async repskip() { const o = structuredClone(rep); rep.i++; rep.log.at(-1).skip = false; try { await saveRep(); } catch (e) { rep = o; return fail(e); } render(); toast('Étape sautée'); },
+  async repdel() { const o = rep; try { await db.del('meta', 'reprise'); } catch (e) { return fail(e); } rep = null; go('plan'); toast('Reprise arrêtée', 'Annuler', async () => { rep = o; try { await saveRep(); } catch (e) { fail(e); } render(); }); },
+  tpause() { if (tm.run) tm.off += Date.now() - tm.at; else tm.at = Date.now(); tm.run = !tm.run; $('#t-p').textContent = tm.run ? 'Pause' : 'Reprendre'; }, tskip() { tm.off = tm.E[Math.max(0, tm.k)] * 1000 + 5; tm.at = Date.now(); tick(); }, tstop: () => timerEnd(false),
+  add: addSheet, planform: planForm, place: placeSheet, hfree: () => hills({ sp: 'run' }), hfind: d => hills({ sp: findS(d.id).sp, s: d.id }), hlist: hillList,
   hless: () => hillLaps(-1), hmore: () => hillLaps(1), rfree: freeForm, rlist: routeList, rshow: d => savedRoute(d.id),
   rfind(d) { const s = findS(d.id); if (!lieu || inClaude()) return placeSheet(); const km = s.km || Math.round(s.m * 60 / (s.sp === 'bike' ? 144 : Plan.refs(prof, acts).t10 / 10 * 1.2)); findRoutes({ sp: s.sp, km: Math.max(3, km), up: s.up || (/ôte/.test(s.n) ? Math.max(80, km * 15) : 0), s: s.id }); },
   async rpick() { const { r, o } = rcur, s = findS(o.s), k = 'r' + Date.now().toString(36), old = s.route; try { await db.set('traces', k, Parse.pack(r.full, 3000)); s.route = { k, n: r.hill ? `${r.n}, côte à ${n1(r.g, 0)} %, ${r.laps} montée${r.laps > 1 ? 's' : ''}` : r.k === 'spot' ? `${r.n}${r.laps > 1 ? `, ${r.laps} ${r.rep ? 'montées' : 'tours'}` : ''}` : r.n, t: r.k, T: Math.round(r.T), U: r.U }; await savePlan(); if (old) await db.del('traces', old.k); } catch (e) { s.route = old; return fail(e); } closeSheet(); render(); sesSheet(s.id); toast('Parcours ajouté à ta séance'); },
@@ -622,6 +728,13 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset;
   if (d.a) return A[d.a] && A[d.a](d);
   if (d.hg) { hill.g = +d.hg; return hillList(); } if (d.hi) return hillOpen(+d.hi); if (d.hb) { hill = { sp: 'run', g: lieu.cotes.run[+d.hb].k, rec: 0, rep: null, e: 7 }; return hillOpen(+d.hb); }
+  if (d.rm) return repMorning(+d.rm); if (d.rd) { rq.d = +d.rd; for (const x of b.parentNode.children) x.setAttribute('aria-pressed', x === b); return; }
+  if (d.rk) {
+    const k = d.rk, v = typeof rq[k] === 'number' || ['arret', 'cible', 'freq', 'boite'].includes(k) ? +d.rv : d.rv, at = b.hasAttribute('aria-pressed') ? 'aria-pressed' : 'aria-checked';
+    if (Array.isArray(rq[k])) { const s = new Set(rq[k]); s.has(v) ? s.delete(v) : s.add(v); if (k === 'flags') rq[k] = v === 'rien' && s.has(v) ? ['rien'] : [...s].filter(x => x !== 'rien' || v === 'rien'); else rq[k] = [...s]; } else rq[k] = v;
+    for (const o of b.parentNode.children) o.setAttribute(at, Array.isArray(rq[k]) ? rq[k].includes(o.dataset.rv) : String(rq[k]) === o.dataset.rv);
+    if (k === 'prog') { const n = $('[data-a=repnext]'); n.textContent = v === 'own' ? 'Continuer' : rep ? 'Enregistrer' : 'Créer ma reprise'; } return;
+  }
   if (d.ri) return routeSheet(found.L[+d.ri], found.o);
   if (d.sp) { const s = lieu.spots[+d.sp]; return findRoutes({ sp: 'run', km: 10, up: Math.round(Math.max(150, s.dz * 4) / 10) * 10 }); }
   if (d.t) return go(d.t); if (d.o) { if (!$('#sheet').hidden) closeSheet(); return open(d.o); }
@@ -644,7 +757,7 @@ addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', 
 
 async function boot() {
   try {
-    db = await Store.open(); const [p, l, pl, st] = await Promise.all([db.get('meta', 'profil'), db.all('activites'), db.get('meta', 'plan'), db.get('meta', 'style')]); lieu = await db.get('meta', 'lieu') || null; if (st) setStyle(st.k);
+    db = await Store.open(); const [p, l, pl, st] = await Promise.all([db.get('meta', 'profil'), db.all('activites'), db.get('meta', 'plan'), db.get('meta', 'style')]); lieu = await db.get('meta', 'lieu') || null; const rp = await db.get('meta', 'reprise'); rep = Reprise.valid(rp) ? rp : null; if (st) setStyle(st.k);
     prof = p || null; plan = pl || null; acts = l; sorted(); route();
     if (db.kind === 'local') {
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -656,6 +769,6 @@ async function boot() {
     const b = Object.assign(document.createElement('button'), { className: 'btn', textContent: 'Réessayer' }); b.onclick = () => { b.remove(); $('#bootmsg').textContent = 'Nouvelle tentative…'; boot(); }; $('.boot').append(b);
   }
 }
-let seen = Date.now(); document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible' || !db || !prof) return; if (Date.now() - seen > 15 * 60e3) { seen = Date.now(); if (!cur && $('#sheet').hidden && !$('#tabs').hidden) render(); if (db.kind === 'local') sync(false); } });
+let seen = Date.now(); document.addEventListener('visibilitychange', () => { if (tm) { wake(); if (tm.ac) tm.ac.resume().catch(() => {}); return tick(); } if (document.visibilityState !== 'visible' || !db || !prof) return; if (Date.now() - seen > 15 * 60e3) { seen = Date.now(); if (!cur && $('#sheet').hidden && !$('#tabs').hidden) render(); if (db.kind === 'local') sync(false); } });
 boot();
 }

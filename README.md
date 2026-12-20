@@ -35,3 +35,9 @@ Onglet **Plan** : date, type, distance, dénivelé et temps visé de la course. 
 Tout est enregistré sur l'appareil. **Profil → Sauvegarder** crée un fichier à réimporter sur un autre appareil.
 
 Les temps de repos sont des repères d'entraînement, pas un avis médical.
+
+## Reprise après blessure
+
+**Plan → Reprendre la course en douceur** : questionnaire, signes d'alerte, puis étapes de marche et de course. La douleur pendant la séance et le lendemain matin décide si l'étape suivante est ouverte, répétée ou reculée. Minuteur guidé avec signaux sonores.
+
+Les étapes sont calculées par `js/reprise.js` à partir de principes publiés. Les tableaux de La Clinique Du Coureur (tous droits réservés) ne sont pas dans ce dépôt : on peut coller son propre exemplaire dans l'app, il reste sur l'appareil. Projet non affilié.
